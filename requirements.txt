@@ -3,5 +3,3 @@ matplotlib
 opencv-contrib-python
 tdmclient
 jupyter
-math
-cv2
