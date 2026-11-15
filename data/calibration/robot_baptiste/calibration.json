@@ -1,0 +1,10 @@
+{
+  "robot": "baptiste",
+  "thymio_name": "Gerhards Bot",
+  "date": "2026-11-14",
+  "speed_factor": 0.35164,
+  "wheelbase_mm": 94.61,
+  "motor_speed_var": 9.0,
+  "bias_left_rest": 0.0,
+  "bias_right_rest": 0.0
+}
