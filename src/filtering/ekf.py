@@ -82,6 +82,21 @@ class PoseEKF:
 
         self.P = F @ self.P @ F.T + Q
 
+    def innovation_distance(self, camera_pose: Sequence[float]) -> float:
+        """Squared Mahalanobis distance between the camera pose and the prediction:
+        the gap measured in "numbers of sigma", using the uncertainty of both (S = P + R).
+        About 3 on average for a correct measurement; above ~16 (chi-square, 3 dof, 99.9 %) it is
+        very unlikely to be consistent with the filter."""
+        innovation = np.asarray(camera_pose, dtype=float) - self.x
+        innovation[2] = wrap_angle(innovation[2])
+        return float(innovation @ np.linalg.solve(self.P + self.R, innovation))
+
+    def reset(self, pose: Sequence[float], std: Optional[Sequence[float]] = None):
+        """Restart the filter at `pose` (e.g. the camera pose after the robot was moved by hand)."""
+        self.x = np.array(pose, dtype=float)
+        self.x[2] = wrap_angle(self.x[2])
+        self.P = np.diag(np.square(std)).astype(float) if std is not None else self.R.copy()
+
     def update(self, camera_pose: Optional[Sequence[float]]) -> bool:
         """Correction step with the camera pose (x, y, theta), or None when the camera does not see
         the robot. Returns True if the pose was used."""
