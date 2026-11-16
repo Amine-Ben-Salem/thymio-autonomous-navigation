@@ -1,6 +1,6 @@
 """Visibility graph for global navigation, built from the vision map.
 
-The global planner (src/global_navigation/dijkstra.py) is called as
+The global planner (src/global_navigation/pathfinding.py) is called as
     path, explored, n_ops = global_path_find(segments, S, G, "Dijkstra")
 with `segments` the edges of the graph as a list of point pairs (A, B), and S, G
 the start and goal points. This file turns the vision Map (obstacle hulls in mm,

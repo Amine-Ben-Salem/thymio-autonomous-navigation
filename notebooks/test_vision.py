@@ -86,6 +86,21 @@ def test_same_frame_used_once():
     assert v.status["reason"] == "no new frame"
 
 
+def test_capture_time_follows_the_analysed_frame():
+    """t_capture = monotonic time of the image the pose comes from (the filter measures the delay with it)."""
+    import time
+    src = StaticSource(synthetic.render(robot=(600, 400, 0.3)))
+    v = Vision(src)
+    v.setup(timeout=0.5)
+    t1 = v.t_capture
+    assert t1 == src.t and abs(time.monotonic() - t1) < 5.0
+    v.get_robot_pose()
+    src.set(synthetic.render(robot=(610, 400, 0.3)))
+    assert v.get_robot_pose() is not None
+    assert v.t_capture == src.t > t1
+    assert v.get_robot_pose() is None and v.t_capture == src.t  # no new frame: time unchanged
+
+
 def test_handheld_camera_moves():
     """The mapping is recomputed every frame, so moving the camera does not move the pose."""
     pose = (700, 300, 1.0)
@@ -133,6 +148,8 @@ def test_mock_vision_api():
     assert p is None or len(p) == 3
     assert len(mv.build_map().obstacles) == 2
     assert mv.get_goal() is not None
+    if p is not None:
+        assert mv.t_capture is not None
 
 
 # --------------------------------------------------------------------------- iPad test arena

@@ -3,7 +3,8 @@
 Why a thread: cv2.VideoCapture queues frames. If the main loop reads at 10 Hz
 from a 30 fps camera, read() returns frames that are several hundred ms old.
 The thread reads continuously and keeps only the newest frame, with an id and
-its capture time, so the pose is never computed on a stale image.
+its capture time (time.monotonic(), the clock the filter uses for dt), so
+the pose is never computed on a stale image.
 """
 
 import platform
@@ -34,7 +35,7 @@ class Camera:
     def _loop(self):
         while self._running:
             ok, frame = self.cap.read()
-            t = time.time()
+            t = time.monotonic()  # same clock as the filter's dt
             if not ok:
                 time.sleep(0.01)
                 continue
@@ -47,9 +48,9 @@ class Camera:
             return self._frame, self._frame_id, self._t
 
     def wait_first_frame(self, timeout=5.0):
-        t0 = time.time()
+        t0 = time.monotonic()
         while self.latest()[0] is None:
-            if time.time() - t0 > timeout:
+            if time.monotonic() - t0 > timeout:
                 raise RuntimeError("Camera opened but no frame received.")
             time.sleep(0.02)
 
