@@ -15,7 +15,7 @@ vision.close()
 # Also readable, e.g. for drawing: vision.frame (last image), vision.detections
 # (its markers), vision.goal (last seen goal), vision.arena (pixel <-> mm mapping).
 
-# Graph for the global planner (src/global_navigation/dijkstra.py):
+# Graph for the global planner (src/global_navigation/pathfinding.py):
 from src.vision import visibility_graph
 segments, S, G = visibility_graph(world_map, start=pose[:2], goal=goal)
 path, explored, n_ops = global_path_find(segments, S, G, "Dijkstra")

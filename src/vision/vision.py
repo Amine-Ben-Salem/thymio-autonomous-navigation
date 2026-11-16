@@ -15,6 +15,8 @@ get_robot_pose() returns None when there is no usable measurement:
   * the pose falls outside the sheet,
   * the camera moved while a corner marker is hidden (mapping not trustworthy).
 The reason of the last None is in vision.status["reason"].
+vision.t_capture is the capture time (time.monotonic()) of the image the last
+pose comes from, so the filter can measure the camera delay and compensate it.
 
 The pixel -> mm mapping is recomputed on every frame where the 4 corner
 markers are visible, so a hand-held or bumped camera is fine; otherwise the
@@ -41,6 +43,7 @@ class Vision:
         self.detections = {}        # its markers: {id: (4, 2) pixel corners}
         self.goal = None            # last seen goal (x, y), kept when the goal is hidden
         self.status = {"reason": "not started"}
+        self.t_capture = None       # time.monotonic() when self.frame was captured
         self._processed_id = -1     # last frame that was analysed
         self._returned_id = -1      # last frame whose robot pose was handed out
         self._robot = None          # (x, y, theta) of the last analysed frame, or None
@@ -50,11 +53,11 @@ class Vision:
         """Block until the 4 corner markers have been seen once."""
         if hasattr(self.source, "wait_first_frame"):
             self.source.wait_first_frame()
-        t0 = time.time()
+        t0 = time.monotonic()
         while self.arena is None:
             self._update()
             if self.arena is None:
-                if time.time() - t0 > timeout:
+                if time.monotonic() - t0 > timeout:
                     seen = sorted(self.detections)
                     raise RuntimeError(f"Corner markers {list(config.CORNER_IDS)} not all visible (seen: {seen}).")
                 time.sleep(0.03)
@@ -82,10 +85,10 @@ class Vision:
 
     # ------------------------------------------------------------------ internals
     def _update(self):
-        frame, frame_id, _ = self.source.latest()
+        frame, frame_id, t = self.source.latest()
         if frame is None or frame_id == self._processed_id:
             return
-        self.frame = frame
+        self.frame, self.t_capture = frame, t
         self._processed_id = frame_id
 
         det = detect(frame)
@@ -152,12 +155,13 @@ class StaticSource:
 
     def __init__(self, frame=None):
         self.frame, self.frame_id = frame, (0 if frame is not None else -1)
+        self.t = time.monotonic()
 
     def set(self, frame):
-        self.frame, self.frame_id = frame, self.frame_id + 1
+        self.frame, self.frame_id, self.t = frame, self.frame_id + 1, time.monotonic()
 
     def latest(self):
-        return self.frame, self.frame_id, time.time()
+        return self.frame, self.frame_id, self.t
 
 
 class MockVision:
@@ -175,10 +179,11 @@ class MockVision:
     HIDDEN_FOR_S = 2.0
 
     def __init__(self):
-        self.t0 = time.time()
+        self.t0 = time.time()       # start of the scripted motion: true_pose(time.time() - t0)
         self.rng = np.random.default_rng(0)
         self._last_frame = -1
         self.status = {"reason": "mock"}
+        self.t_capture = None
         self.corners = np.array([[200.0, 200.0], [1000.0, 200.0], [1000.0, 650.0], [200.0, 650.0]])
 
     def setup(self, timeout=10.0):
@@ -199,12 +204,14 @@ class MockVision:
         return p[0], p[1], np.arctan2(*(b - a)[::-1])
 
     def get_robot_pose(self):
-        t = time.time() - self.t0
+        now = time.time()
+        t = now - self.t0
         frame = int(t * 30)
         if frame == self._last_frame:
             self.status["reason"] = "no new frame"
             return None
         self._last_frame = frame
+        self.t_capture = time.monotonic() - (t - frame / 30.0)  # when this 30 Hz frame was 'taken'
         if (t % self.HIDDEN_EVERY_S) > self.HIDDEN_EVERY_S - self.HIDDEN_FOR_S:
             self.status["reason"] = "robot marker not detected"
             return None
