@@ -19,15 +19,18 @@ CAMERA_STD = (3.0, 3.0, np.radians(2.0))
 
 
 def simulate(tracker, segments, seed=0, start=(300.0, 300.0, 0.3), hidden=(), kidnap=None,
-             outlier_at=None, first_seen=0.0):
+             outlier_at=None, first_seen=0.0, camera_delay=0.0, give_capture_time=True):
     """Drive a simulated robot through `segments` = [(target_left, target_right, duration)] and feed the
     tracker with the measured speeds and a noisy camera. The camera returns None during the `hidden`
     intervals and before `first_seen`. `kidnap` = (t, (dx, dy, dtheta)) moves the robot by hand once.
-    `outlier_at` = t: one wrong camera pose (40 mm off). Returns a log of (t, true, estimate, event, std)."""
+    `outlier_at` = t: one wrong camera pose (40 mm off). `camera_delay`: the camera shows the robot as it
+    was that many seconds ago; its capture time is given to the tracker if `give_capture_time`.
+    Returns a log of (t, true, estimate, event, std)."""
     rng = np.random.default_rng(seed)
     f, L = CALIB.speed_factor, CALIB.wheelbase_mm
     true = np.array(start, dtype=float)
     t, log = 0.0, []
+    past = [(0.0, true.copy())]          # true poses, to build a delayed camera image
     for tl, tr, duration in segments:
         slip = (1 + rng.normal(0, 0.05),) * 2 if tl * tr < 0 else tuple(1 + rng.normal(0, 0.01, 2))
         t_end = t + duration
@@ -41,15 +44,18 @@ def simulate(tracker, segments, seed=0, start=(300.0, 300.0, 0.3), hidden=(), ki
                 true = true + kidnap[1]
                 true[2] = wrap_angle(true[2])
                 kidnap = None
+            past.append((t, true.copy()))
             meas_l = tl + rng.normal(0, 3) if tl else -5 + rng.normal(0, 1)
             meas_r = tr + rng.normal(0, 3) if tr else -5 + rng.normal(0, 1)
-            cam = None
+            cam, t_cam = None, None
             if t >= first_seen and not any(a < t < b for a, b in hidden) and rng.random() > 0.1:
-                cam = true + rng.normal(0, CAMERA_STD)
+                t_cam, seen = next(((tp, p) for tp, p in reversed(past) if tp <= t - camera_delay), past[0])
+                cam = seen + rng.normal(0, CAMERA_STD)
+                cam[2] = wrap_angle(cam[2])
                 if outlier_at is not None and t >= outlier_at:
                     cam = cam + [40.0, -40.0, 0.0]
                     outlier_at = None
-            est = tracker.update(meas_l, meas_r, cam, t=t)
+            est = tracker.update(meas_l, meas_r, cam, t=t, t_camera=t_cam if give_capture_time else None)
             log.append((t, true.copy(), None if est is None else est.copy(), tracker.last_event, tracker.std))
     return log
 
@@ -137,8 +143,33 @@ def test_with_mock_vision():
     poses = []
     t_end = time.monotonic() + 0.5
     while time.monotonic() < t_end:
-        pose = tracker.update(0, 0, vision.get_robot_pose())
+        pose = tracker.update(0, 0, vision.get_robot_pose(), t_camera=vision.t_capture)
         poses.append(pose)
         time.sleep(0.02)
     assert tracker.initialized and poses[-1] is not None
     assert np.hypot(*(poses[-1][:2] - np.array(vision.true_pose(time.time() - vision.t0))[:2])) < 30
+
+
+def test_camera_delay_is_compensated():
+    """The camera shows the robot 0.2 s late. With its capture time, the tracker adds the odometry motion
+    since then: the estimate stays on the robot, also in the turns."""
+    def errors(give_capture_time):
+        tracker = PoseTracker(CALIB, camera_std=CAMERA_STD)
+        log = simulate(tracker, MISSION, camera_delay=0.2, give_capture_time=give_capture_time)
+        pos = np.array([pos_err(e) for e in log if e[0] > 1])
+        th = np.array([abs(wrap_angle(e[2][2] - e[1][2])) for e in log if e[0] > 1])
+        return pos, np.degrees(th), tracker
+    pos_late, th_late, _ = errors(False)
+    pos_ok, th_ok, tracker = errors(True)
+    assert 0.15 < tracker.last_camera_age < 0.35
+    assert pos_ok.mean() < 0.5 * pos_late.mean() and th_ok.max() < 0.5 * th_late.max()
+    assert pos_ok.mean() < 5 and th_ok.max() < 5
+
+
+def test_unusable_capture_time_is_ignored():
+    """A capture time on another clock (e.g. time.time()) must not break the filter: pose used as is."""
+    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD)
+    tracker.update(100, 100, (0.0, 0.0, 0.0), t=0.0)
+    pose = tracker.update(100, 100, (3.5, 0.0, 0.0), t=0.1, t_camera=1.7e9)
+    assert tracker.n_bad_camera_time == 1 and tracker.last_event == "camera"
+    assert abs(pose[0] - 3.5) < 1.0
