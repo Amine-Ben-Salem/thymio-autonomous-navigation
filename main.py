@@ -20,8 +20,7 @@ def main(image_path):
     # Initialization of the GlobalNavigation class
     navigation = GlobalNavigation(path)
 
-    # Simulate robot movement
-    # Interpolate positions between waypoints
+    # Simulate robot movement (interpolate positions between waypoint)
     for start, end in zip(path[:-1], path[1:]):
 
         for alpha in np.linspace(0, 1, 10):
