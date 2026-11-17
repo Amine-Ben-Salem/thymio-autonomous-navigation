@@ -1,0 +1,65 @@
+# Vision
+
+Overhead camera → robot pose, goal and static obstacle map, from ArUco markers (`DICT_4X4_50`).
+
+## Use it
+
+```python
+from src.vision import Vision          # or MockVision: same API, no camera (noise: NOISE_MM, NOISE_DEG)
+vision = Vision()                       # opens config.CAMERA_INDEX
+vision.setup()                          # waits until the 4 corner markers are seen
+world_map = vision.build_map()          # once, robot and goal OFF the arena
+pose = vision.get_robot_pose()          # (x, y, theta) or None
+goal = vision.get_goal()                # (x, y) or None
+vision.close()
+# Also readable, e.g. for drawing: vision.frame (last image), vision.detections
+# (its markers), vision.goal (last seen goal), vision.arena (pixel <-> mm mapping).
+
+# Graph for the global planner (src/global_navigation/pathfinding.py):
+from src.vision import visibility_graph
+segments, S, G = visibility_graph(world_map, start=pose[:2], goal=goal)
+path, explored, n_ops = global_path_find(segments, S, G, "Dijkstra")
+```
+
+## Conventions
+- mm and rad; `theta` in (−π, π], 0 along +x, positive counter-clockwise.
+- Origin = bottom-left corner of the A0 sheet (centre of marker 0); x along the long edge (1189 mm), y along the short edge (841 mm), y up.
+- `pose` is the midpoint between the wheels.
+- `world_map.obstacles`: list of `(N, 2)` arrays, convex hull vertices in mm, counter-clockwise, **not inflated**.
+- `visibility_graph()` grows them by `ROBOT_RADIUS_MM + SAFETY_MARGIN_MM` (config) and returns the graph edges `segments` (list of `((x, y), (x, y))`), `S` and `G`, the input of `global_path_find`. Waypoints are corners of the grown obstacles, so following the path keeps the robot at least that clearance away from every obstacle.
+
+## When `get_robot_pose()` returns `None`
+`vision.status["reason"]` says why:
+- `no new frame`: no new image since the last call (a frame is never used twice);
+- `robot marker not detected`: camera hidden, blur, occlusion;
+- `marker deformed (...)`: the marker doesn't map to a square of the right size (partly hidden, blurred);
+- `pose outside the arena`;
+- `camera moved and a corner marker is hidden`: the pixel → mm mapping can't be trusted.
+
+`get_goal()` keeps the last seen goal when it is hidden (e.g. the robot is on top of it).
+
+## Markers
+`docs/markers_A4.pdf` (made by `notebooks/make_markers.py` with matplotlib): print at 100 %, check the 100 mm scale bar.
+
+| ID | Role | Black square |
+|---|---|---|
+| 0 / 1 / 2 / 3 | corners BL (origin) / BR / TR / TL, centre on the sheet corner | 100 mm |
+| 4 | robot, centred over the wheel axle, top edge to the front | 70 mm |
+| 5 | goal, flat on the paper | 80 mm |
+
+## Files
+`config.py` settings · `camera.py` capture thread · `markers.py` ArUco detection · `geometry.py` pixel → mm, height correction, marker pose · `map_builder.py` obstacle map · `graph.py` grown obstacles + visibility graph · `vision.py` public API + `MockVision` · `draw.py` debug overlay · `synthetic.py` synthetic test images.
+
+Needs `opencv-contrib-python` ≥ 4.7 (`pip install -r requirements.txt`).
+
+Tests: `python -m pytest notebooks/test_vision.py notebooks/test_graph.py -q` · Live viewer: `python notebooks/vision_live.py --list`, then `--camera N` (keys: m map, p path preview, s save frame, q quit).
+
+## Test without printing: iPad arena
+Open `notebooks/ipad_test_arena.html` on an iPad (Safari, landscape, full brightness). It shows the 4 corner markers, a draggable robot and goal, two obstacles, and the **true** robot pose at the bottom. Then run
+`python notebooks/vision_live.py --camera N --ipad W H` with `W H` as printed on the page, and compare the printed pose with the true one. `config.use_ipad_test(W, H)` switches every setting to the small arena (marker sizes, robot marker flat, map parameters); `config.use_a0()` switches back.
+
+## To measure on the real set-up (then update `config.py`)
+- printed marker sizes (ruler);
+- robot radius: largest distance from the wheel-axle midpoint to the robot outline (`ROBOT_RADIUS_MM`);
+- robot marker height above the paper, and its offset from the wheel axle (spin on the spot, fit a circle);
+- camera noise R: σx, σy, σθ from ~200 frames of a still robot, at several places in the arena.
