@@ -17,3 +17,6 @@ Thumbs.db
 *.mp4
 *.mov
 *.avi
+
+# Frames saved by notebooks/vision_live.py (key s)
+data/captures/
