@@ -69,7 +69,7 @@ MISSION = [(100, 100, 6), (-100, 100, 2.1), (100, 100, 5), (0, 0, 1), (100, 60, 
 
 
 def test_waits_for_the_camera():
-    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD)
+    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD, camera_extra_delay=0.0)
     log = simulate(tracker, [(0, 0, 1.0), (100, 100, 3)], first_seen=2.0)
     before = [e for e in log if e[0] < 2.0]
     assert all(e[2] is None and e[3] == "waiting" for e in before)
@@ -77,7 +77,7 @@ def test_waits_for_the_camera():
 
 
 def test_tracks_through_an_occlusion():
-    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD)
+    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD, camera_extra_delay=0.0)
     hidden = (8.0, 15.0)
     log = simulate(tracker, MISSION, hidden=[hidden])
     t = np.array([e[0] for e in log])
@@ -93,7 +93,7 @@ def test_tracks_through_an_occlusion():
 
 
 def test_single_wrong_camera_pose_is_ignored():
-    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD)
+    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD, camera_extra_delay=0.0)
     log = simulate(tracker, MISSION, outlier_at=5.0)
     events = [e[3] for e in log]
     i_outlier = next(i for i, e in enumerate(log) if e[0] >= 5.0 and e[3] in ("camera", "rejected"))
@@ -103,7 +103,7 @@ def test_single_wrong_camera_pose_is_ignored():
 
 
 def test_robot_moved_by_hand_resets_on_the_camera():
-    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD)
+    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD, camera_extra_delay=0.0)
     log = simulate(tracker, MISSION, kidnap=(6.5, (150.0, -80.0, 1.0)))
     events = [e[3] for e in log]
     assert "reset" in events
@@ -113,7 +113,7 @@ def test_robot_moved_by_hand_resets_on_the_camera():
 
 
 def test_long_pause_is_clipped():
-    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD, max_dt=0.5)
+    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD, camera_extra_delay=0.0, max_dt=0.5)
     tracker.update(100, 100, (0.0, 0.0, 0.0), t=0.0)
     pose = tracker.update(100, 100, None, t=3.0)       # the program froze 3 s
     assert tracker.n_long_dt == 1
@@ -121,7 +121,7 @@ def test_long_pause_is_clipped():
 
 
 def test_first_step_uses_time_since_previous_call():
-    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD)
+    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD, camera_extra_delay=0.0)
     tracker.update(0, 0, None, t=0.0)                   # waiting for the camera
     tracker.update(0, 0, (0.0, 0.0, 0.0), t=10.0)       # starts 10 s later
     pose = tracker.update(100, 100, None, t=10.1)
@@ -139,7 +139,7 @@ def test_innovation_distance_and_angle_wrap():
 def test_with_mock_vision():
     """The real vision API plugs in directly (MockVision: same API as Vision, no camera)."""
     from src.vision import MockVision
-    vision, tracker = MockVision(), PoseTracker(CALIB)
+    vision, tracker = MockVision(), PoseTracker(CALIB, camera_extra_delay=0.0)
     poses = []
     t_end = time.monotonic() + 0.5
     while time.monotonic() < t_end:
@@ -154,7 +154,7 @@ def test_camera_delay_is_compensated():
     """The camera shows the robot 0.2 s late. With its capture time, the tracker adds the odometry motion
     since then: the estimate stays on the robot, also in the turns."""
     def errors(give_capture_time):
-        tracker = PoseTracker(CALIB, camera_std=CAMERA_STD)
+        tracker = PoseTracker(CALIB, camera_std=CAMERA_STD, camera_extra_delay=0.0)
         log = simulate(tracker, MISSION, camera_delay=0.2, give_capture_time=give_capture_time)
         pos = np.array([pos_err(e) for e in log if e[0] > 1])
         th = np.array([abs(wrap_angle(e[2][2] - e[1][2])) for e in log if e[0] > 1])
@@ -168,8 +168,17 @@ def test_camera_delay_is_compensated():
 
 def test_unusable_capture_time_is_ignored():
     """A capture time on another clock (e.g. time.time()) must not break the filter: pose used as is."""
-    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD)
+    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD, camera_extra_delay=0.0)
     tracker.update(100, 100, (0.0, 0.0, 0.0), t=0.0)
     pose = tracker.update(100, 100, (3.5, 0.0, 0.0), t=0.1, t_camera=1.7e9)
     assert tracker.n_bad_camera_time == 1 and tracker.last_event == "camera"
     assert abs(pose[0] - 3.5) < 1.0
+
+
+def test_webcam_delay_without_capture_time():
+    """Without t_camera, camera_extra_delay alone is compensated (the webcam's own delay, ~70 ms)."""
+    def mean_error(extra):
+        tracker = PoseTracker(CALIB, camera_std=CAMERA_STD, camera_extra_delay=extra)
+        log = simulate(tracker, MISSION, camera_delay=0.07, give_capture_time=False)
+        return np.mean([pos_err(e) for e in log if e[0] > 1])
+    assert mean_error(0.07) < 0.7 * mean_error(0.0)

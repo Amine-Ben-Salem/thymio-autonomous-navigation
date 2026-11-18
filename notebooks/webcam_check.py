@@ -8,6 +8,7 @@ Run from the repository root, in the project environment, with nothing else usin
     python notebooks/webcam_check.py --camera 1 --latency           # 2. delay: point the webcam at this screen
     python notebooks/webcam_check.py --camera 1 --noise --ipad 193 123    # 3. pose noise, iPad test arena
     python notebooks/webcam_check.py --camera 1 --noise --arena 700 500   #    or printed markers in a rectangle
+    python notebooks/webcam_check.py --camera 1 --accuracy --arena 690 460  # 4. accuracy against a tape measure
 
 1. Many USB webcams give 1920x1080 at 30 FPS only in the MJPG format; in the default (raw) format the
    USB bandwidth limits them to ~5-10 FPS, with older images. This tries the capture back-ends of the
@@ -21,6 +22,10 @@ Run from the repository root, in the project environment, with nothing else usin
    (on the robot or flat) inside, and pass the measured distances between the corner-marker centres,
    0 -> 1 and 0 -> 3 (--arena). Nothing moves, so the spread of the poses is the noise of the vision
    (a first idea of R; the real R is measured on the final arena).
+4. The noise of a still image is tiny; the real error of the vision is larger (lens distortion, arena
+   measurements, printing). Put the goal marker (id 5, flat) at several places, measure with a tape the
+   distances from its centre to the centres of corner markers 0, 1 and 3, and compare with the vision.
+   The rms error is the camera standard deviation to give to the filter (R).
 """
 
 import argparse
@@ -247,6 +252,71 @@ def check_noise(index, width_mm, height_mm, ipad=False, n_poses=200, timeout=60.
     print("(only a first idea of R: measure it again on the final arena, at several places)")
 
 
+# ----------------------------------------------------------------------------- 4. accuracy
+def position_from_distances(d0, d1, d3, width_mm, height_mm):
+    """Position of a point from its distances to the corner markers 0 (0, 0), 1 (W, 0) and 3 (0, H).
+    From d0² = x² + y² and d1² = (x - W)² + y²: x = (d0² - d1² + W²) / 2W, and the same for y with d3."""
+    x = (d0 ** 2 - d1 ** 2 + width_mm ** 2) / (2 * width_mm)
+    y = (d0 ** 2 - d3 ** 2 + height_mm ** 2) / (2 * height_mm)
+    return x, y
+
+
+def mean_goal(vision, n_frames=30, timeout=10.0):
+    """Mean goal position over n_frames new images where the goal marker is seen. None if never seen."""
+    from src.vision import config
+    pts, last_t, t0 = [], None, time.monotonic()
+    while len(pts) < n_frames and time.monotonic() - t0 < timeout:
+        vision.get_goal()
+        if vision.t_capture != last_t and config.GOAL_ID in vision.detections and vision.goal is not None:
+            pts.append(vision.goal)
+            last_t = vision.t_capture
+        time.sleep(0.005)
+    return np.mean(pts, axis=0) if pts else None
+
+
+def check_accuracy(index, width_mm, height_mm):
+    from src.vision import Vision, config
+    from src.vision.camera import Camera
+
+    config.use_arena(width_mm, height_mm)
+    vision = Vision(Camera(index))
+    print("Waiting for the 4 corner markers...")
+    vision.setup(timeout=20.0)
+    print("Arena found.\n"
+          "For each point: put the GOAL marker (id 5) flat on the paper, then measure with a tape the distances\n"
+          "from its centre to the centres of corner markers 0, 1 and 3 (use the centre ticks), in mm.\n"
+          "6 to 8 points spread over the arena (middle, near each corner, near the edges). 'q' to finish.\n")
+    errors = []
+    try:
+        while True:
+            if input(f"Point {len(errors) + 1}: goal marker placed? Enter (or 'q' to finish) ").strip().lower() == "q":
+                break
+            seen = mean_goal(vision)
+            if seen is None:
+                print("  goal marker not seen, move it or check the light")
+                continue
+            print(f"  vision: x {seen[0]:.1f} mm, y {seen[1]:.1f} mm")
+            try:
+                d0, d1, d3 = (float(input(f"  distance to marker {i} [mm]: ").replace(",", ".")) for i in (0, 1, 3))
+            except ValueError:
+                print("  point discarded")
+                continue
+            x, y = position_from_distances(d0, d1, d3, width_mm, height_mm)
+            errors.append((seen[0] - x, seen[1] - y))
+            print(f"  tape:   x {x:.1f} mm, y {y:.1f} mm   -> error x {errors[-1][0]:+.1f}, y {errors[-1][1]:+.1f} mm")
+    finally:
+        vision.close()
+    if len(errors) < 3:
+        print("Not enough points for a result (at least 3, better 6-8).")
+        return
+    e = np.array(errors)
+    rms = np.sqrt((e ** 2).mean(axis=0))
+    print(f"\n{len(e)} points. mean error (bias): x {e[:, 0].mean():+.1f} mm, y {e[:, 1].mean():+.1f} mm")
+    print(f"rms error: x {rms[0]:.1f} mm, y {rms[1]:.1f} mm   (max {np.hypot(e[:, 0], e[:, 1]).max():.1f} mm)")
+    print("The tape itself is good to ~1-2 mm. Camera std for the filter (R): about "
+          f"{max(rms.max(), 2.0):.0f} mm on x and y.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--list", action="store_true", help="list the cameras and exit")
@@ -256,6 +326,7 @@ def main():
                     help="back-end for --latency (default: as camera.py)")
     ap.add_argument("--mjpg", action="store_true", help="ask for MJPG in --latency")
     ap.add_argument("--noise", action="store_true", help="pose noise, with --ipad W H or --arena W H")
+    ap.add_argument("--accuracy", action="store_true", help="vision vs tape measure, with --arena W H")
     arena = ap.add_mutually_exclusive_group()
     arena.add_argument("--ipad", nargs=2, type=float, metavar=("W", "H"),
                        help="iPad test arena on a screen, W H as printed on the page")
@@ -265,6 +336,8 @@ def main():
     args = ap.parse_args()
     if args.noise and not (args.ipad or args.arena):
         ap.error("--noise needs --ipad W H or --arena W H")
+    if args.accuracy and not args.arena:
+        ap.error("--accuracy needs --arena W H")
 
     if args.list:
         from src.vision.camera import list_cameras
@@ -274,6 +347,8 @@ def main():
     if args.latency:
         backend = next(b for name, b in BACKENDS if name.split()[0] == args.backend)
         check_latency(args.camera, backend, args.mjpg)
+    elif args.accuracy:
+        check_accuracy(args.camera, *args.arena)
     elif args.noise:
         check_noise(args.camera, *(args.ipad or args.arena), ipad=bool(args.ipad))
     else:

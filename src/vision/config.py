@@ -39,7 +39,7 @@ ROBOT_SIZE_MM = 70.0
 GOAL_SIZE_MM = 80.0
 
 # Height of the marker surface above the paper (measure on the real robot).
-ROBOT_MARKER_HEIGHT_MM = 50.0
+ROBOT_MARKER_HEIGHT_MM = 60.0
 GOAL_MARKER_HEIGHT_MM = 0.0
 
 # Offset from the robot-marker centre to the wheel-axle midpoint, in the robot

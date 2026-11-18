@@ -41,7 +41,10 @@ from .odometry import Calibration, odometry_step, wrap_angle
 GATE = 16.3              # chi-square, 3 degrees of freedom, 99.9 %: a correct measurement is above it 1 time in 1000
 RESET_AFTER = 3          # consecutive rejected camera poses before restarting the filter on the camera
 MAX_DT = 0.5             # s; normal steps are 0.05-0.2 s
-CAMERA_EXTRA_DELAY = 0.0  # s, delay before t_capture (iPhone -> computer). To measure with the robot
+# s, delay of the webcam before t_capture (exposure, compression, USB). AUKEY 1080p webcam, measured
+# 2026-11-18 with notebooks/webcam_check.py --latency: 94 ms median from the screen flash, minus ~20 ms
+# of the screen itself. To confirm on the robot.
+CAMERA_EXTRA_DELAY = 0.07
 MAX_CAMERA_AGE = 1.0     # s; an older (or future) t_camera is a clock problem: the pose is used as is
 HISTORY_S = 2.0          # s of odometry kept to compensate the camera delay
 
