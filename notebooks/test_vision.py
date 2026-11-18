@@ -190,10 +190,11 @@ def test_ipad_map_and_graph(ipad):
 
 
 def test_ipad_settings_switch_back():
+    height_a0 = config.ROBOT_MARKER_HEIGHT_MM          # measured on the robot, not a fixed value
     config.use_ipad_test(IPAD_W, IPAD_H)
     assert config.CORNER_IDS[2] == (IPAD_W, IPAD_H) and config.ROBOT_MARKER_HEIGHT_MM == 0.0
     config.use_a0()
-    assert config.CORNER_IDS[2] == (1189.0, 841.0) and config.ROBOT_MARKER_HEIGHT_MM == 50.0
+    assert config.CORNER_IDS[2] == (1189.0, 841.0) and config.ROBOT_MARKER_HEIGHT_MM == height_a0
 
 
 def test_ipad_page_markers():

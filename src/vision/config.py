@@ -39,7 +39,7 @@ ROBOT_SIZE_MM = 70.0
 GOAL_SIZE_MM = 80.0
 
 # Height of the marker surface above the paper (measure on the real robot).
-ROBOT_MARKER_HEIGHT_MM = 50.0
+ROBOT_MARKER_HEIGHT_MM = 60.0
 GOAL_MARKER_HEIGHT_MM = 0.0
 
 # Offset from the robot-marker centre to the wheel-axle midpoint, in the robot
@@ -115,6 +115,15 @@ def use_ipad_test(width_mm, height_mm):
         # graph: a robot the size of the robot marker
         ROBOT_RADIUS_MM=15.0, SAFETY_MARGIN_MM=3.0,
     )
+
+
+def use_arena(width_mm, height_mm):
+    """Arena of another size with the same printed markers (e.g. a test rectangle on a table):
+    width/height = distances between the corner-marker CENTRES (0 -> 1 and 0 -> 3), measured.
+    Only the corner positions change; everything else keeps the A0 settings. Use the obstacle map
+    only if the whole rectangle is white paper."""
+    w, h = float(width_mm), float(height_mm)
+    globals().update(ARENA_W_MM=w, ARENA_H_MM=h, CORNER_IDS=_corners(w, h))
 
 
 def use_a0():

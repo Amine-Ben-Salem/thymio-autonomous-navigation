@@ -21,12 +21,15 @@ DEFAULT_CAMERA_STD = (5.0, 5.0, np.radians(3.0))      # mm, mm, rad
 
 # Process noise: the uncertainty of the odometry grows with the distance travelled and with the
 # angle turned (wheel slip and calibration errors, which the speed sensor cannot see).
-# Each constant is a variance per unit of motion, set from a reference error:
-#   distance: std of 2 % over 300 mm (straight lines of the calibration were within 1-2 %)
-#   turning:  std of 5 deg per 90 deg turn in place (square test of the report: 5-10 % per turn)
-#   drift:    std of 1 deg of heading per 300 mm of straight line
-K_DISTANCE = (0.02 * 300.0) ** 2 / 300.0               # mm² per mm travelled
-K_TURN = np.radians(5.0) ** 2 / (np.pi / 2)            # rad² per rad turned
+# Each constant is a variance per unit of motion. First set from reference errors (std of 2 % over
+# 300 mm, 5 deg per 90 deg turn, 1 deg per 300 mm), then tuned on the live runs of 2026-11-18 (AUKEY
+# webcam, camera hidden 141 s in total, notebooks/tune_filter.py): with these values 98-100 % of the errors
+# stay within 3 sigma; with the first ones only 79-89 %, the filter was over-confident in the turns.
+#   distance: x2 -> std of 2.8 % over 300 mm
+#   turning:  x3 -> std of 8.7 deg per 90 deg turn in place (includes the ~7 % rotation bias, not corrected)
+#   drift:    unchanged, std of 1 deg of heading per 300 mm of straight line
+K_DISTANCE = 2 * (0.02 * 300.0) ** 2 / 300.0           # mm² per mm travelled
+K_TURN = 3 * np.radians(5.0) ** 2 / (np.pi / 2)        # rad² per rad turned
 K_DRIFT = np.radians(1.0) ** 2 / 300.0                 # rad² per mm travelled
 
 
