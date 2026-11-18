@@ -117,6 +117,15 @@ def use_ipad_test(width_mm, height_mm):
     )
 
 
+def use_arena(width_mm, height_mm):
+    """Arena of another size with the same printed markers (e.g. a test rectangle on a table):
+    width/height = distances between the corner-marker CENTRES (0 -> 1 and 0 -> 3), measured.
+    Only the corner positions change; everything else keeps the A0 settings. Use the obstacle map
+    only if the whole rectangle is white paper."""
+    w, h = float(width_mm), float(height_mm)
+    globals().update(ARENA_W_MM=w, ARENA_H_MM=h, CORNER_IDS=_corners(w, h))
+
+
 def use_a0():
     """Back to the real A0 arena (the default)."""
     globals().update({k: (v.copy() if hasattr(v, "copy") else v) for k, v in _A0_SETTINGS.items()})

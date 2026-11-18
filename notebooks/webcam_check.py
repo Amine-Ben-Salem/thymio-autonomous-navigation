@@ -6,7 +6,8 @@ Run from the repository root, in the project environment, with nothing else usin
     python notebooks/webcam_check.py --list                         # camera indices
     python notebooks/webcam_check.py --camera 1                     # 1. resolution and real FPS of each mode
     python notebooks/webcam_check.py --camera 1 --latency           # 2. delay: point the webcam at this screen
-    python notebooks/webcam_check.py --camera 1 --noise 193 123     # 3. pose noise on the iPad test arena
+    python notebooks/webcam_check.py --camera 1 --noise --ipad 193 123    # 3. pose noise, iPad test arena
+    python notebooks/webcam_check.py --camera 1 --noise --arena 700 500   #    or printed markers in a rectangle
 
 1. Many USB webcams give 1920x1080 at 30 FPS only in the MJPG format; in the default (raw) format the
    USB bandwidth limits them to ~5-10 FPS, with older images. This tries the capture back-ends of the
@@ -15,9 +16,11 @@ Run from the repository root, in the project environment, with nothing else usin
    webcam itself (exposure, compression, USB) is not included. To measure it, the screen switches from
    black to white at a known time and we time when the webcam sees it. The result includes the delay of
    the screen (~10-30 ms), so the webcam's own delay is a bit smaller.
-3. Open notebooks/ipad_test_arena.html on a phone, tablet or second screen, film it, and pass the W H
-   printed on the page. The robot marker is still, so the spread of the poses is the noise of the vision
-   (a first idea of R; the real R is measured on the A0 arena).
+3. Either open notebooks/ipad_test_arena.html on a phone, tablet or second screen and pass the W H
+   printed on the page (--ipad), or put the printed markers in a rectangle on a table, the robot marker
+   (on the robot or flat) inside, and pass the measured distances between the corner-marker centres,
+   0 -> 1 and 0 -> 3 (--arena). Nothing moves, so the spread of the poses is the noise of the vision
+   (a first idea of R; the real R is measured on the final arena).
 """
 
 import argparse
@@ -209,11 +212,14 @@ def check_latency(index, backend, mjpg, n_flashes=12):
 
 
 # ----------------------------------------------------------------------------- 3. pose noise
-def check_noise(index, width_mm, height_mm, n_poses=200, timeout=60.0):
+def check_noise(index, width_mm, height_mm, ipad=False, n_poses=200, timeout=60.0):
     from src.vision import Vision, config
     from src.vision.camera import Camera
 
-    config.use_ipad_test(width_mm, height_mm)
+    if ipad:
+        config.use_ipad_test(width_mm, height_mm)
+    else:
+        config.use_arena(width_mm, height_mm)
     vision = Vision(Camera(index))
     print("Waiting for the 4 corner markers...")
     vision.setup(timeout=20.0)
@@ -238,7 +244,7 @@ def check_noise(index, width_mm, height_mm, n_poses=200, timeout=60.0):
     print(f"\n{len(poses)} poses in {time.monotonic() - t0:.1f} s ({fps:.0f} per s), {n_none} frames without pose")
     print(f"mean pose: x {p[:, 0].mean():.1f} mm, y {p[:, 1].mean():.1f} mm, theta {np.degrees(theta.mean()):.1f} deg")
     print(f"std: x {p[:, 0].std():.2f} mm, y {p[:, 1].std():.2f} mm, theta {np.degrees(theta.std()):.2f} deg")
-    print("(page mm of the screen arena; only a first idea of R, measure it again on the A0 arena)")
+    print("(only a first idea of R: measure it again on the final arena, at several places)")
 
 
 def main():
@@ -249,9 +255,16 @@ def main():
     ap.add_argument("--backend", choices=[b[0].split()[0] for b in BACKENDS], default="default",
                     help="back-end for --latency (default: as camera.py)")
     ap.add_argument("--mjpg", action="store_true", help="ask for MJPG in --latency")
-    ap.add_argument("--noise", nargs=2, type=float, metavar=("W", "H"),
-                    help="pose noise on the iPad test arena, W H as printed on the page")
+    ap.add_argument("--noise", action="store_true", help="pose noise, with --ipad W H or --arena W H")
+    arena = ap.add_mutually_exclusive_group()
+    arena.add_argument("--ipad", nargs=2, type=float, metavar=("W", "H"),
+                       help="iPad test arena on a screen, W H as printed on the page")
+    arena.add_argument("--arena", nargs=2, type=float, metavar=("W", "H"),
+                       help="printed markers in a rectangle, W H = measured distances between the "
+                            "centres of markers 0 -> 1 and 0 -> 3, in mm")
     args = ap.parse_args()
+    if args.noise and not (args.ipad or args.arena):
+        ap.error("--noise needs --ipad W H or --arena W H")
 
     if args.list:
         from src.vision.camera import list_cameras
@@ -262,7 +275,7 @@ def main():
         backend = next(b for name, b in BACKENDS if name.split()[0] == args.backend)
         check_latency(args.camera, backend, args.mjpg)
     elif args.noise:
-        check_noise(args.camera, *args.noise)
+        check_noise(args.camera, *(args.ipad or args.arena), ipad=bool(args.ipad))
     else:
         check_modes(args.camera)
 
