@@ -182,3 +182,14 @@ def test_webcam_delay_without_capture_time():
         log = simulate(tracker, MISSION, camera_delay=0.07, give_capture_time=False)
         return np.mean([pos_err(e) for e in log if e[0] > 1])
     assert mean_error(0.07) < 0.7 * mean_error(0.0)
+
+
+def test_uncertainty_floor():
+    """With min_std, the camera updates cannot bring the standard deviations below the floor."""
+    floor = (3.0, 3.0, np.radians(1.5))
+    free = PoseTracker(CALIB, camera_std=CAMERA_STD, camera_extra_delay=0.0, min_std=None)
+    held = PoseTracker(CALIB, camera_std=CAMERA_STD, camera_extra_delay=0.0, min_std=floor)
+    simulate(free, MISSION[:2])
+    simulate(held, MISSION[:2])
+    assert (free.std[:2] < np.array(floor[:2])).all()  # 15 images per second: far below one image's error
+    assert (held.std >= np.array(floor) - 1e-9).all()
