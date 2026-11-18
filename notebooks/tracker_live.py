@@ -131,7 +131,7 @@ async def run(client, args):
     rows, trail = [], []
     hidden, target, last_cam = False, (0, 0), None
     window = "tracker"
-    cv2.namedWindow(window, cv2.WINDOW_NORMAL)
+    cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)    # sharp image at --scale, like vision_live.py
     try:
         print("Waiting for the 4 corner markers...")
         vision.setup(timeout=20.0)
