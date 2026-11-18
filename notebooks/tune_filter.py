@@ -144,7 +144,9 @@ def main():
     calib = load_calibration(robot=args.robot)
     hidden_s = sum(float(np.sum(np.diff(d["t"])[m[1:]])) for d, m in zip(logs, masks))
     print(f"{len(logs)} logs, camera hidden from the filter {hidden_s:.0f} s in total "
-          f"(run + extra windows of {args.hide_for:.0f} s every {args.hide_every:.0f} s)\n")
+          f"(run + extra windows of {args.hide_for:.0f} s every {args.hide_every:.0f} s)")
+    print("K_DIST xN, K_TURN xN = multipliers of the constants now in src/filtering/ekf.py; the floor now in "
+          f"tracker.py is {tracker_module.MIN_STD[0]:.0f} mm, {np.degrees(tracker_module.MIN_STD[2]):.1f} deg\n")
 
     if args.k_turn is not None:      # one setting
         m = None if args.min_std is None else (args.min_std[0], args.min_std[0], np.radians(args.min_std[1]))
