@@ -1,6 +1,6 @@
 import numpy as np
 
-class GlobalNavigation:
+class GlobalNavigator:
     def __init__(self, path, tolerance=10):
         self.path = path
         self.index = 1

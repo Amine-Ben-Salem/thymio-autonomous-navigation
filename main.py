@@ -1,45 +1,125 @@
-from src.global_navigation.pathfinding import global_path_find, display_global_path
-from src.global_navigation.extract_segments import extract_segments
-from src.global_navigation.global_navigation import GlobalNavigation
-import numpy as np
+import asyncio
+import time
 
+from src.filtering import PoseTracker, load_calibration
+from src.fsm import RobotFSM, State
+from src.robot import connect, disconnect, set_motors
+from src.vision import Vision
 
-def main(image_path):
-    # Extract segments from the image
-    segments, S, G = extract_segments(image_path)
+CONTROL_PERIOD = 0.1
+ENABLE_MOTORS = False  # Set to True for real robot tests
 
-    # Run Path finder's algorithm
-    path, explored, operation_count = global_path_find(segments, S, G, "A*")
+async def main():
+    vision = None
+    node = None
 
-    # Display the results
-    display_global_path(segments, S, G, path, explored, operation_count, image_path, algo="A*")
+    try:
+        # Initialize the vision system.
+        vision = Vision()
+        vision.setup()
 
-    # Initialization of the GlobalNavigation class
-    navigation = GlobalNavigation(path) 
+        # Build the static map without the robot or goal marker.
+        print("Remove the robot and goal marker from the arena.")
+        await asyncio.to_thread(input, "Press Enter to build the map...")
 
-    # Initialization of the GlobalNavigation class
-    navigation = GlobalNavigation(path)
+        world_map = vision.build_map()
 
-    # Simulate robot movement (interpolate positions between waypoint)
-    for start, end in zip(path[:-1], path[1:]):
+        # Detect the goal.
+        print("Place the robot and goal marker in the arena.")
+        await asyncio.to_thread(input, "Press Enter to start goal detection...")
 
-        for alpha in np.linspace(0, 1, 10):
-            current_pos = ((1 - alpha) * np.array(start)+ alpha * np.array(end))
-            target_pos = navigation.get_target(current_pos)
+        goal = None
 
-            print(f"Current: {current_pos}, Target: {target_pos}")
+        while goal is None:
+            goal = vision.get_goal()
 
-            display_global_path(segments, S, G, path, explored, operation_count, image_path, algo="A*",
-                current_pos=current_pos,
-                target_pos=target_pos
+            if goal is None:
+                await asyncio.sleep(CONTROL_PERIOD)
+
+        print(f"Goal detected: {goal}")
+
+        # Connect to Thymio.
+        client, node = await connect()
+
+        # Initialize the Kalman filter and odometry.
+        calibration = load_calibration(thymio_name=node.props["name"])
+        tracker = PoseTracker(calibration)
+
+        # Initialize FSM.
+        # MotionController is created internally by RobotFSM.
+        fsm = RobotFSM(world_map=world_map, goal=goal)
+
+        previous_time = time.monotonic()
+
+        # Main control loop.
+        while True:
+            now = time.monotonic()
+            dt = now - previous_time
+            previous_time = now
+
+            # Read Thymio sensors and measured wheel speeds.
+            left_speed = node.v.motor.left.speed
+            right_speed = node.v.motor.right.speed
+            proximity = list(node.v.prox.horizontal)
+
+            # Get the latest camera measurement.
+            camera_pose = vision.get_robot_pose()
+
+            # Update the pose estimate (odometry + EKF).
+            pose = tracker.update(
+                left_speed,
+                right_speed,
+                camera_pose,
+                t_camera=vision.t_capture
+                if camera_pose is not None else None,
             )
 
-    
+            # Update FSM using the filtered pose.
+            # LOCAL navigation overrides GLOBAL motion control.
+            cmd = fsm.step(
+                pose=pose,
+                proximity=proximity,
+                dt=dt,
+                tracker_event=tracker.last_event
+            )
+
+            # Apply motor commands.
+            if ENABLE_MOTORS:
+                left = cmd.left
+                right = cmd.right
+            else:
+                left = 0
+                right = 0
+
+            await set_motors(node, left, right)
+
+            # Debug information.
+            print(
+                f"State: {cmd.state.name} | "
+                f"Pose: {pose} | "
+                f"Target: {cmd.target} | "
+                f"Motors: ({left:.1f}, {right:.1f}) | "
+                f"Reason: {cmd.reason}"
+            )
+
+            # Stop at goal or on error.
+            if cmd.state in (State.GOAL, State.ERROR):
+                break
+
+            await client.sleep(CONTROL_PERIOD)
+
+    finally:
+        # Always stop the motors and release resources.
+        if node is not None:
+            await disconnect(node)
+
+        if vision is not None:
+            vision.close()
 
 
 if __name__ == "__main__":
-    main(image_path="src/global_navigation/visibility_graph0.png")
-    main(image_path="src/global_navigation/visibility_graph1.png")
-    main(image_path="src/global_navigation/visibility_graph2.png")
-    main(image_path="src/global_navigation/visibility_graph3.png")
-    main(image_path="src/global_navigation/visibility_graph4.png")
+    try:
+        asyncio.run(main())
+
+    except KeyboardInterrupt:
+        print("Stopped by user.")
