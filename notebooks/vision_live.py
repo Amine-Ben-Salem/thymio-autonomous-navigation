@@ -1,7 +1,7 @@
 """Live vision viewer (webcam or iPhone via Continuity Camera).
 
     python notebooks/vision_live.py --list                     # find the camera index
-    python notebooks/vision_live.py --camera 1                 # real A0 arena
+    python notebooks/vision_live.py --camera 1                 # real A3 arena
     python notebooks/vision_live.py --camera 1 --ipad 193 123  # iPad test arena (W H from the page)
 
 Keys:  m = build the obstacle map (robot and goal off the arena), shows the grown obstacles

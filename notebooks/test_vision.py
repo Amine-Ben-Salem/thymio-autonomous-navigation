@@ -15,9 +15,9 @@ from src.vision import MockVision, StaticSource, Vision  # noqa: E402
 from src.vision import config, synthetic  # noqa: E402
 from src.vision.geometry import wrap_angle  # noqa: E402
 
-OBSTACLES = [np.array([[300, 250], [500, 250], [520, 450], [320, 430]], float),
-             np.array([[750, 500], [900, 450], [950, 650], [800, 680]], float),
-             np.array([[950, 150], [1050, 120], [1080, 300]], float)]
+OBSTACLES = [np.array([[300, 200], [500, 200], [520, 400], [320, 380]], float),
+             np.array([[700, 330], [850, 290], [890, 470], [740, 500]], float),
+             np.array([[950, 130], [1050, 100], [1080, 280]], float)]
 
 
 def vision_on(img):
@@ -30,10 +30,10 @@ def ang_err(a, b):
     return abs(wrap_angle(a - b))
 
 
-@pytest.mark.parametrize("pose", [(850, 250, 0.52), (150, 700, -2.9), (600, 420, np.pi / 2),
-                                  (1050, 400, -1.2), (300, 600, 3.1)])
+@pytest.mark.parametrize("pose", [(850, 220, 0.52), (150, 480, -2.9), (600, 290, np.pi / 2),
+                                  (1150, 400, -1.2), (300, 520, 3.1)])
 def test_robot_pose_accuracy(pose):
-    v = vision_on(synthetic.render(robot=pose, goal=(1050, 700), obstacles=OBSTACLES))
+    v = vision_on(synthetic.render(robot=pose, goal=(1100, 500), obstacles=OBSTACLES))
     p = v.get_robot_pose()
     assert p is not None, v.status["reason"]
     assert np.hypot(p[0] - pose[0], p[1] - pose[1]) < 3.0
@@ -42,8 +42,8 @@ def test_robot_pose_accuracy(pose):
 
 
 def test_height_correction_matters(monkeypatch):
-    """Without the parallax correction a robot 0.5 m from the nadir is off by ~1.7 cm."""
-    pose = (1060, 180, 0.0)  # ~520 mm from the nadir -> 520*50/1500 ~ 17 mm
+    """Without the parallax correction a robot 0.45 m from the nadir is off by ~2 cm."""
+    pose = (1060, 180, 0.0)  # ~450 mm from the nadir -> 450*50/1000 ~ 23 mm
     img = synthetic.render(robot=pose)
     good = vision_on(img).get_robot_pose()
     monkeypatch.setattr(config, "ROBOT_MARKER_HEIGHT_MM", 0.0)
@@ -54,17 +54,17 @@ def test_height_correction_matters(monkeypatch):
 
 
 def test_goal():
-    v = vision_on(synthetic.render(robot=(300, 300, 0), goal=(1000, 650)))
+    v = vision_on(synthetic.render(robot=(300, 300, 0), goal=(1000, 480)))
     g = v.get_goal()
-    assert np.hypot(g[0] - 1000, g[1] - 650) < 3.0
+    assert np.hypot(g[0] - 1000, g[1] - 480) < 3.0
 
 
 def test_goal_kept_when_hidden():
-    src = StaticSource(synthetic.render(goal=(1000, 650)))
+    src = StaticSource(synthetic.render(goal=(1000, 480)))
     v = Vision(src)
     v.setup(timeout=0.5)
     assert v.get_goal() is not None
-    src.set(synthetic.render(robot=(1000, 650, 0)))  # robot now on top of the goal marker
+    src.set(synthetic.render(robot=(1000, 480, 0)))  # robot now on top of the goal marker
     assert v.get_goal() is not None
 
 
@@ -104,11 +104,11 @@ def test_capture_time_follows_the_analysed_frame():
 def test_handheld_camera_moves():
     """The mapping is recomputed every frame, so moving the camera does not move the pose."""
     pose = (700, 300, 1.0)
-    src = StaticSource(synthetic.render(robot=pose, camera_centre=(595, 420, 1500)))
+    src = StaticSource(synthetic.render(robot=pose, camera_centre=(620, 287, 1000)))
     v = Vision(src)
     v.setup(timeout=0.5)
     v.get_robot_pose()
-    src.set(synthetic.render(robot=pose, camera_centre=(580, 430, 1540), yaw_deg=-2, tilt_deg=-1))
+    src.set(synthetic.render(robot=pose, camera_centre=(600, 300, 1030), yaw_deg=-2, tilt_deg=-1))
     p = v.get_robot_pose()
     assert np.hypot(p[0] - pose[0], p[1] - pose[1]) < 3.0
 
@@ -119,9 +119,33 @@ def test_moved_camera_with_hidden_corner_gives_none():
     v = Vision(src)
     v.setup(timeout=0.5)
     v.get_robot_pose()
-    src.set(synthetic.render(robot=(700, 300, 1.0), camera_centre=(560, 450, 1560), yaw_deg=-4, tilt_deg=-2))
+    src.set(synthetic.render(robot=(700, 300, 1.0), camera_centre=(720, 330, 980), yaw_deg=-4, tilt_deg=-2))
     assert v.get_robot_pose() is None
     assert v.status["reason"] == "camera moved and a corner marker is hidden"
+
+
+def test_corner_markers_define_the_arena_by_their_outer_corner():
+    """Arena corners = OUTER corners of the corner markers' black squares (squares inside the arena)."""
+    from src.vision.geometry import corner_marker_world
+    for i, (cx, cy) in config.CORNER_IDS.items():
+        sq = corner_marker_world(i)
+        assert tuple(sq[0]) == (cx, cy)                                   # outer corner first
+        assert np.all(sq >= 0) and np.all(sq <= [config.ARENA_W_MM, config.ARENA_H_MM])  # inside
+        assert np.allclose(np.ptp(sq, axis=0), config.CORNER_SIZE_MM)
+    v = vision_on(synthetic.render())
+    for i, (cx, cy) in config.CORNER_IDS.items():
+        found = v.arena.to_floor(v.detections[i])
+        assert np.min(np.linalg.norm(found - [cx, cy], axis=1)) < 1.5
+
+
+@pytest.mark.parametrize("turns", [(0, 0, 0, 0), (3, 2, 1, 0), (1, 3, 0, 2)])
+def test_corner_markers_any_rotation(turns):
+    """The corner markers can be laid in any rotation: the pose does not change."""
+    pose = (850, 220, 0.52)
+    p = vision_on(synthetic.render(robot=pose, corner_turns=turns)).get_robot_pose()
+    assert p is not None
+    assert np.hypot(p[0] - pose[0], p[1] - pose[1]) < 3.0
+    assert np.degrees(ang_err(p[2], pose[2])) < 1.5
 
 
 def _vertex_error(found, true):
@@ -160,17 +184,17 @@ IPAD_OBS = [np.array([[66, 55], [93, 52], [95, 78], [68, 80]], float),
 
 @pytest.fixture
 def ipad(monkeypatch):
-    """Switch to the iPad settings for one test, then back to A0."""
+    """Switch to the iPad settings for one test, then back to the A3 arena."""
     config.use_ipad_test(IPAD_W, IPAD_H)
     monkeypatch.setattr(synthetic, "TEX_PX_PER_MM", 8.0)   # finer texture for the small arena
     monkeypatch.setattr(synthetic, "TABLE_MARGIN_MM", 30.0)
     yield dict(camera_centre=(IPAD_W / 2, IPAD_H / 2, 400.0), yaw_deg=4.0, tilt_deg=8.0)
-    config.use_a0()
+    config.use_arena()
 
 
-@pytest.mark.parametrize("pose", [(40, 30, 0.0), (150, 90, 2.0), (100, 60, -1.0), (150, 30, 3.0)])
+@pytest.mark.parametrize("pose", [(45, 40, 0.0), (140, 80, 2.0), (100, 60, -1.0), (145, 35, 3.0)])
 def test_ipad_pose(ipad, pose):
-    v = vision_on(synthetic.render(robot=pose, goal=(160, 95), obstacles=IPAD_OBS, **ipad))
+    v = vision_on(synthetic.render(robot=pose, goal=(140, 85), obstacles=IPAD_OBS, **ipad))
     p = v.get_robot_pose()
     assert p is not None, v.status["reason"]
     assert np.hypot(p[0] - pose[0], p[1] - pose[1]) < 0.5
@@ -179,7 +203,7 @@ def test_ipad_pose(ipad, pose):
 
 def test_ipad_map_and_graph(ipad):
     from src.vision.graph import visibility_graph
-    v = vision_on(synthetic.render(obstacles=IPAD_OBS, goal=(160, 95), **ipad))
+    v = vision_on(synthetic.render(obstacles=IPAD_OBS, goal=(140, 85), **ipad))
     m = v.build_map()
     assert len(m.obstacles) == len(IPAD_OBS)
     for true in IPAD_OBS:
@@ -192,8 +216,8 @@ def test_ipad_map_and_graph(ipad):
 def test_ipad_settings_switch_back():
     config.use_ipad_test(IPAD_W, IPAD_H)
     assert config.CORNER_IDS[2] == (IPAD_W, IPAD_H) and config.ROBOT_MARKER_HEIGHT_MM == 0.0
-    config.use_a0()
-    assert config.CORNER_IDS[2] == (1189.0, 841.0) and config.ROBOT_MARKER_HEIGHT_MM == 50.0
+    config.use_arena()
+    assert config.CORNER_IDS[2] == (1240.0, 574.0) and config.ROBOT_MARKER_HEIGHT_MM == 50.0
 
 
 def test_ipad_page_markers():
@@ -214,12 +238,12 @@ def test_ipad_page_markers():
 
 def test_ipad_map_grey_obstacles(ipad):
     """Filmed screen: obstacles only ~40 % darker than the white (seen on the real iPad test,
-    15 Nov). With the A0 cap (35 %) the triangle was missed; the iPad cap (60 %) finds both."""
+    15 Nov). With the arena cap (35 %) the triangle was missed; the iPad cap (60 %) finds both."""
     img = synthetic.render(obstacles=IPAD_OBS, obstacle_level=95, **ipad)   # 95 / 235 = 40 %
     m = vision_on(img).build_map()
     assert len(m.obstacles) == len(IPAD_OBS)
     for true in IPAD_OBS:
         found = min(m.obstacles, key=lambda o: np.linalg.norm(o.mean(0) - true.mean(0)))
         assert _vertex_error(found, true) < 1.5
-    config.MAX_OBSTACLE_RATIO = 0.35       # the A0 value reproduces the failure
+    config.MAX_OBSTACLE_RATIO = 0.35       # the A3-arena value reproduces the failure
     assert len(vision_on(img).build_map().obstacles) < len(IPAD_OBS)

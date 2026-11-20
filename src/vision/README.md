@@ -23,7 +23,8 @@ path, explored, n_ops = global_path_find(segments, S, G, "Dijkstra")
 
 ## Conventions
 - mm and rad; `theta` in (−π, π], 0 along +x, positive counter-clockwise.
-- Origin = bottom-left corner of the A0 sheet (centre of marker 0); x along the long edge (1189 mm), y along the short edge (841 mm), y up.
+- Arena = 6 A3 sheets, landscape, taped 2 rows × 3 columns (paper 1260 × 594 mm). Its corners are the **outer corners** of the 4 corner markers' black squares, 10 mm in from the paper corners, so the arena is 1240 × 574 mm (measure it once taped and update `ARENA_W_MM`, `ARENA_H_MM`).
+- Origin = bottom-left arena corner (outer corner of marker 0); x along the long edge, y along the short edge, y up.
 - `pose` is the midpoint between the wheels.
 - `world_map.obstacles`: list of `(N, 2)` arrays, convex hull vertices in mm, counter-clockwise, **not inflated**.
 - `visibility_graph()` grows them by `ROBOT_RADIUS_MM + SAFETY_MARGIN_MM` (config) and returns the graph edges `segments` (list of `((x, y), (x, y))`), `S` and `G`, the input of `global_path_find`. Waypoints are corners of the grown obstacles, so following the path keeps the robot at least that clearance away from every obstacle.
@@ -39,13 +40,17 @@ path, explored, n_ops = global_path_find(segments, S, G, "Dijkstra")
 `get_goal()` keeps the last seen goal when it is hidden (e.g. the robot is on top of it).
 
 ## Markers
-`docs/markers_A4.pdf` (made by `notebooks/make_markers.py` with matplotlib): print at 100 %, check the 100 mm scale bar.
+`docs/markers_A4.pdf` (made by `notebooks/make_markers.py` with matplotlib): all 6 on one A4 page. Print at 100 %, check the 100 mm scale bar.
+
+Corner markers: cut **exactly** on the solid line (60 mm square = 40 mm marker + 10 mm white border), put any corner of the piece on the matching corner of the paper with its edges along the paper edges. Their rotation does not matter: the outer corner is the one farthest from the arena centre, and the homography is fitted to all 16 corners of the 4 markers.
 
 | ID | Role | Black square |
 |---|---|---|
-| 0 / 1 / 2 / 3 | corners BL (origin) / BR / TR / TL, centre on the sheet corner | 100 mm |
-| 4 | robot, centred over the wheel axle, top edge to the front | 70 mm |
-| 5 | goal, flat on the paper | 80 mm |
+| 0 / 1 / 2 / 3 | corners BL (origin) / BR / TR / TL, outer corner = arena corner | 40 mm |
+| 4 | robot, centred over the wheel axle, top edge to the front | 50 mm |
+| 5 | goal, flat on the paper | 40 mm |
+
+Camera: with the iPhone (69° HFOV, 16:9) the whole arena is in view from ~1.0 m; a 40 mm marker is then ~55 px wide.
 
 ## Files
 `config.py` settings · `camera.py` capture thread · `markers.py` ArUco detection · `geometry.py` pixel → mm, height correction, marker pose · `map_builder.py` obstacle map · `graph.py` grown obstacles + visibility graph · `vision.py` public API + `MockVision` · `draw.py` debug overlay · `synthetic.py` synthetic test images.
@@ -56,7 +61,7 @@ Tests: `python -m pytest notebooks/test_vision.py notebooks/test_graph.py -q` ·
 
 ## Test without printing: iPad arena
 Open `notebooks/ipad_test_arena.html` on an iPad (Safari, landscape, full brightness). It shows the 4 corner markers, a draggable robot and goal, two obstacles, and the **true** robot pose at the bottom. Then run
-`python notebooks/vision_live.py --camera N --ipad W H` with `W H` as printed on the page, and compare the printed pose with the true one. `config.use_ipad_test(W, H)` switches every setting to the small arena (marker sizes, robot marker flat, map parameters); `config.use_a0()` switches back.
+`python notebooks/vision_live.py --camera N --ipad W H` with `W H` as printed on the page, and compare the printed pose with the true one. `config.use_ipad_test(W, H)` switches every setting to the small arena (marker sizes, robot marker flat, map parameters); `config.use_arena()` switches back. The iPad page follows the same rule: arena corners = outer corners of the corner markers.
 
 ## To measure on the real set-up (then update `config.py`)
 - printed marker sizes (ruler);
