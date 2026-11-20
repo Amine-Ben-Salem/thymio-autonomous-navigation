@@ -1,19 +1,20 @@
 import asyncio
 import time
 
-from src.filtering import PoseTracker, load_calibration
+from src.filtering import PoseTracker, load_calibration, new_log_path
 from src.fsm import RobotFSM, State
 from src.live_view import LiveView
 from src.robot import connect, disconnect, set_motors
 from src.vision import Vision, grow_obstacles
 
 CONTROL_PERIOD = 0.1
-ENABLE_MOTORS = False  # Set to True for real robot tests
+ENABLE_MOTORS = True  # Set to True for real robot tests
 
 async def main():
     vision = None
     node = None
     view = None
+    tracker = None
 
     try:
         # Initialize the vision system.
@@ -54,9 +55,12 @@ async def main():
         # Connect to Thymio.
         client, node = await connect()
 
-        # Initialize the Kalman filter and odometry.
+        # Initialize the Kalman filter and odometry. Every iteration is written to
+        # data/tracker_logs/fsm_<date>_<time>.csv (replay it with notebooks/tune_filter.py).
         calibration = load_calibration(thymio_name=node.props["name"])
-        tracker = PoseTracker(calibration)
+        tracker = PoseTracker(calibration, log_path=new_log_path("fsm"))
+        print(f"Log: {tracker.log_path}")
+        left, right = 0, 0
 
         # Initialize FSM.
         # MotionController is created internally by RobotFSM.
@@ -87,6 +91,7 @@ async def main():
                 camera_pose,
                 t_camera=vision.t_capture
                 if camera_pose is not None else None,
+                targets=(left, right),      # commands sent at the previous iteration
             )
 
             # Update FSM using the filtered pose.
@@ -135,6 +140,9 @@ async def main():
         # Always stop the motors and release resources.
         if node is not None:
             await disconnect(node)
+
+        if tracker is not None:
+            tracker.close()
 
         if view is not None:
             view.close()

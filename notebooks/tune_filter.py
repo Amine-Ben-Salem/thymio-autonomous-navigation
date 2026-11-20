@@ -138,7 +138,7 @@ def main():
     ap.add_argument("--plot", help="one setting only: save the error plot to this file")
     args = ap.parse_args()
 
-    paths = args.logs or sorted(glob.glob(os.path.join(LOG_DIR, "run_*.csv")))
+    paths = args.logs or sorted(glob.glob(os.path.join(LOG_DIR, "*.csv")))
     logs = [d for d in map(load_log, paths) if len(d.get("t", [])) > 100]
     masks = [hidden_mask(d, args.hide_every, args.hide_for) for d in logs]
     calib = load_calibration(robot=args.robot)

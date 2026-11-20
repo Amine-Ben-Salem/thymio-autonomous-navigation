@@ -22,7 +22,7 @@ CAMERA = (350.0, 250.0, 1000.0)         # camera 1 m above the middle (sees the 
 def small_arena():
     config.use_arena(W, H)
     yield
-    config.use_a0()
+    config.use_default()
 
 
 def pose_from(img):
@@ -53,7 +53,10 @@ def test_forgetting_the_size_gives_wrong_poses(small_arena):
     assert p is None or np.hypot(p[0] - 350, p[1] - 250) > 100
 
 
-def test_back_to_a0():
-    config.use_arena(W, H)
+def test_a0_and_back_to_default():
+    default = (config.ARENA_W_MM, config.ARENA_H_MM)
     config.use_a0()
     assert config.ARENA_W_MM == 1189.0 and config.CORNER_IDS[2] == (1189.0, 841.0)
+    config.use_arena(W, H)
+    config.use_default()
+    assert config.CORNER_IDS[2] == default

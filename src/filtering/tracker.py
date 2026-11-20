@@ -22,13 +22,18 @@ What it adds around PoseEKF:
 - Camera delay: a camera pose describes the robot when the image was taken, not now. With t_camera
   (vision.t_capture, same clock: time.monotonic()), the motion measured by the odometry since that time
   is added to the camera pose before the update. `camera_extra_delay` adds the part of the delay that
-  t_capture does not see (the transmission iPhone -> computer, before OpenCV receives the image); it is
-  0 until measured on the robot.
+  t_capture does not see (the webcam itself, before OpenCV receives the image; 70 ms measured).
 - Bad camera poses: a camera pose too far from the prediction compared with the uncertainty of both
   (innovation distance above `gate`) is ignored. If this happens `reset_after` times in a row, the robot
   was really moved (kidnapping, e.g. moved by hand) and the filter restarts at the camera pose.
+- Log: with `log_path` (e.g. new_log_path("fsm")), every call is written to a CSV file, in the format of
+  notebooks/tracker_live.py, so that a real run can be replayed with notebooks/tune_filter.py. Rows are
+  written immediately: a crash keeps everything before it. Call close() at the end.
 """
 import bisect
+import csv
+import datetime
+import os
 import time
 from collections import deque
 from typing import Optional, Sequence
@@ -51,6 +56,16 @@ MAX_CAMERA_AGE = 1.0     # s; an older (or future) t_camera is a clock problem: 
 MIN_STD = (3.0, 3.0, np.radians(1.5))
 HISTORY_S = 2.0          # s of odometry kept to compensate the camera delay
 
+LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "tracker_logs")
+LOG_FIELDS = ["t", "speed_left", "speed_right", "target_left", "target_right", "camera_hidden",
+              "cam_x", "cam_y", "cam_theta", "cam_t_capture", "est_x", "est_y", "est_theta",
+              "std_x", "std_y", "std_theta", "event", "camera_age"]
+
+
+def new_log_path(prefix="fsm"):
+    """data/tracker_logs/<prefix>_<date>_<time>.csv"""
+    return os.path.normpath(os.path.join(LOG_DIR, f"{prefix}_{datetime.datetime.now():%Y%m%d_%H%M%S}.csv"))
+
 
 def relative_motion(pose_from, pose_to):
     """Motion from pose_from to pose_to, expressed in the frame of pose_from (forward, left, turn)."""
@@ -71,8 +86,10 @@ class PoseTracker:
     def __init__(self, calib: Calibration, camera_std: Sequence[float] = DEFAULT_CAMERA_STD,
                  gate: float = GATE, reset_after: int = RESET_AFTER, max_dt: float = MAX_DT,
                  camera_extra_delay: float = CAMERA_EXTRA_DELAY, min_std: Optional[Sequence[float]] = MIN_STD,
-                 **ekf_kwargs):
+                 log_path: Optional[str] = None, **ekf_kwargs):
         """ekf_kwargs are passed to PoseEKF (k_distance, k_turn, k_drift, initial_std).
+
+        log_path: CSV file where every call to update() is written (None: no log).
 
         min_std: floor of the standard deviations (x [mm], y [mm], theta [rad]) after a camera update.
         At 15 images per second the filter averages the camera and its uncertainty drops far below the
@@ -99,6 +116,24 @@ class PoseTracker:
         self.last_camera_age = None      # s between the capture of the last image and now
         self.n_long_dt = 0               # number of clipped dt (pauses of the program)
         self.n_bad_camera_time = 0       # camera poses whose t_camera was unusable (not compensated)
+        self.log_path, self._log_file, self._log = log_path, None, None
+        if log_path is not None:
+            os.makedirs(os.path.dirname(os.path.abspath(log_path)), exist_ok=True)
+            self._log_file = open(log_path, "w", newline="", buffering=1)     # line-buffered
+            self._log = csv.writer(self._log_file)
+            self._log.writerow(LOG_FIELDS)
+
+    def close(self):
+        """Close the log file (if any)."""
+        if self._log_file is not None:
+            self._log_file.close()
+            self._log_file, self._log = None, None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
     @property
     def initialized(self) -> bool:
@@ -117,12 +152,25 @@ class PoseTracker:
         return None if self.ekf is None else self.ekf.P.copy()
 
     def update(self, left_raw: float, right_raw: float, camera_pose: Optional[Sequence[float]],
-               t: Optional[float] = None, t_camera: Optional[float] = None):
+               t: Optional[float] = None, t_camera: Optional[float] = None, targets: Optional[Sequence] = None):
         """One iteration: measured wheel speeds (Thymio units) and the camera pose (or None).
         `t` is the time of the speed reading (default: now, time.monotonic()).
         `t_camera` is the capture time of the camera image (vision.t_capture), same clock; None = now.
+        `targets`: (left, right) motor commands, only written to the log.
         Returns the estimated pose (x, y, theta), or None while the camera has not seen the robot."""
         t = time.monotonic() if t is None else t
+        pose = self._update(left_raw, right_raw, camera_pose, t, t_camera)
+        if self._log is not None:
+            cam = tuple(camera_pose) if camera_pose is not None else (None, None, None)
+            tl, tr = targets if targets is not None else (None, None)
+            std = self.std if self.initialized else (None, None, None)
+            self._log.writerow([t, left_raw, right_raw, tl, tr, 0, *cam,
+                                t_camera if camera_pose is not None else None,
+                                *(pose if pose is not None else (None, None, None)), *std,
+                                self.last_event, self.last_camera_age])
+        return pose
+
+    def _update(self, left_raw, right_raw, camera_pose, t, t_camera):
         dt = None if self.t_prev is None else t - self.t_prev
         self.t_prev = t
 

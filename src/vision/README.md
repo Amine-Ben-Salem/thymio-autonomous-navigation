@@ -56,7 +56,7 @@ Tests: `python -m pytest notebooks/test_vision.py notebooks/test_graph.py -q` ·
 
 ## Test without printing: iPad arena
 Open `notebooks/ipad_test_arena.html` on an iPad (Safari, landscape, full brightness). It shows the 4 corner markers, a draggable robot and goal, two obstacles, and the **true** robot pose at the bottom. Then run
-`python notebooks/vision_live.py --camera N --ipad W H` with `W H` as printed on the page, and compare the printed pose with the true one. `config.use_ipad_test(W, H)` switches every setting to the small arena (marker sizes, robot marker flat, map parameters); `config.use_a0()` switches back.
+`python notebooks/vision_live.py --camera N --ipad W H` with `W H` as printed on the page, and compare the printed pose with the true one. `config.use_ipad_test(W, H)` switches every setting to the small arena (marker sizes, robot marker flat, map parameters); `config.use_default()` switches back (`config.use_a0()` switches to a full A0 sheet).
 
 ## To measure on the real set-up (then update `config.py`)
 - printed marker sizes (ruler);

@@ -2,7 +2,7 @@
 
 Conventions shared with the rest of the project:
     * lengths in mm, angles in rad, theta wrapped to (-pi, pi]
-    * origin = bottom-left corner of the A0 sheet (centre of corner marker 0)
+    * origin = bottom-left corner of the arena (centre of corner marker 0)
     * x to the right (long edge), y up (short edge), z up out of the paper
     * theta = 0 when the robot faces +x, positive counter-clockwise
     * the robot pose is the midpoint between the two wheels
@@ -11,8 +11,11 @@ Conventions shared with the rest of the project:
 import numpy as np
 
 # --------------------------------------------------------------------------- arena
-ARENA_W_MM = 1189.0  # A0, long edge  -> x
-ARENA_H_MM = 841.0   # A0, short edge -> y
+# The arena used from now on: distances between the corner-marker CENTRES, measured.
+ARENA_W_MM = 690.0   # long edge  -> x
+ARENA_H_MM = 460.0   # short edge -> y
+# Full A0 sheet with the same markers (config.use_a0(); the synthetic test scenes use it).
+A0_W_MM, A0_H_MM = 1189.0, 841.0
 
 # --------------------------------------------------------------------------- markers
 ARUCO_DICT = "DICT_4X4_50"
@@ -47,7 +50,7 @@ GOAL_MARKER_HEIGHT_MM = 0.0
 MARKER_TO_AXLE_MM = np.array([0.0, 0.0])
 
 # --------------------------------------------------------------------------- camera
-CAMERA_INDEX = 0          # iPhone (Continuity Camera) is often 0 or 1 on a Mac
+CAMERA_INDEX = 1          # AUKEY USB webcam (the laptop's own camera is 0); list them with webcam_check.py --list
 FRAME_W, FRAME_H = 1920, 1080
 # Horizontal field of view, used only to estimate the camera position for the
 # height (parallax) correction. iPhone 15 main camera ~ 26 mm equiv. -> ~69 deg.
@@ -94,9 +97,9 @@ ARC_STEP_DEG = 30.0           # grown corners: one tangent edge per 30 deg of ar
 
 
 # =========================================================================== iPad test
-# Everything above is for the real A0 arena. use_ipad_test() switches all the
+# Everything above is for the real arena. use_ipad_test() switches all the
 # settings to the small arena shown by notebooks/ipad_test_arena.html, so the
-# whole pipeline can be tested without printing anything; use_a0() switches back.
+# whole pipeline can be tested without printing anything; use_default() switches back.
 # Lengths on the iPad are "page mm" (1 CSS px = 25.4/132 mm, close to real mm on
 # most iPads). The page and the vision use the same unit, so the comparison holds
 # even if it is not exactly a real mm.
@@ -104,7 +107,7 @@ IPAD_CORNER_SIZE_MM = 24.0
 IPAD_ROBOT_SIZE_MM = 20.0
 IPAD_GOAL_SIZE_MM = 20.0
 
-_A0_SETTINGS = {k: v for k, v in dict(globals()).items() if k.isupper()}
+_DEFAULT_SETTINGS = {k: v for k, v in dict(globals()).items() if k.isupper()}
 
 
 def use_ipad_test(width_mm, height_mm):
@@ -131,12 +134,17 @@ def use_ipad_test(width_mm, height_mm):
 def use_arena(width_mm, height_mm):
     """Arena of another size with the same printed markers (e.g. a test rectangle on a table):
     width/height = distances between the corner-marker CENTRES (0 -> 1 and 0 -> 3), measured.
-    Only the corner positions change; everything else keeps the A0 settings. Use the obstacle map
+    Only the corner positions change; everything else keeps its setting. Use the obstacle map
     only if the whole rectangle is white paper."""
     w, h = float(width_mm), float(height_mm)
     globals().update(ARENA_W_MM=w, ARENA_H_MM=h, CORNER_IDS=_corners(w, h))
 
 
 def use_a0():
-    """Back to the real A0 arena (the default)."""
-    globals().update({k: (v.copy() if hasattr(v, "copy") else v) for k, v in _A0_SETTINGS.items()})
+    """Full A0 sheet (1189 x 841 mm) with the same markers."""
+    use_arena(A0_W_MM, A0_H_MM)
+
+
+def use_default():
+    """Back to the settings of this file (the real arena), e.g. after use_ipad_test() or use_arena()."""
+    globals().update({k: (v.copy() if hasattr(v, "copy") else v) for k, v in _DEFAULT_SETTINGS.items()})

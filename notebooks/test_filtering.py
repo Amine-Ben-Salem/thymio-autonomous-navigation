@@ -13,6 +13,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from src.filtering import Calibration, PoseEKF, PoseTracker, wrap_angle  # noqa: E402
+from src.filtering.tracker import MIN_STD  # noqa: E402
 
 CALIB = Calibration(speed_factor=0.35164, wheelbase_mm=94.61, motor_speed_var=9.0)
 CAMERA_STD = (3.0, 3.0, np.radians(2.0))
@@ -193,3 +194,19 @@ def test_uncertainty_floor():
     simulate(held, MISSION[:2])
     assert (free.std[:2] < np.array(floor[:2])).all()  # 15 images per second: far below one image's error
     assert (held.std >= np.array(floor) - 1e-9).all()
+
+
+def test_log_replays_to_the_same_poses(tmp_path):
+    """A run logged by PoseTracker(log_path=...) is read by tune_filter.py and replayed to the same poses."""
+    sys.path.insert(0, os.path.dirname(__file__))
+    import tune_filter
+    path = str(tmp_path / "fsm_test.csv")
+    with PoseTracker(CALIB, camera_std=CAMERA_STD, camera_extra_delay=0.0, log_path=path) as tracker:
+        simulate(tracker, MISSION, camera_delay=0.2, hidden=[(8, 12)], first_seen=1.0)
+    d = tune_filter.load_log(path)
+    assert len(d["t"]) > 300 and np.isnan(d["est_x"][0])          # nothing before the camera
+    est, std, events = tune_filter.replay(d, tune_filter.hidden_mask(d, 0, 0), CALIB, CAMERA_STD, 0.0,
+                                          MIN_STD, {})
+    logged = np.c_[d["est_x"], d["est_y"], d["est_theta"]]
+    assert np.allclose(est, logged, atol=1e-9, equal_nan=True)
+    assert np.allclose(std, np.c_[d["std_x"], d["std_y"], d["std_theta"]], atol=1e-9, equal_nan=True)

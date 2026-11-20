@@ -21,6 +21,14 @@ from src.vision import MockVision, config  # noqa: E402
 from src.vision.graph import grow_obstacles, grow_polygon, visibility_graph  # noqa: E402
 from src.vision.map_builder import Map  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def a0_sheet():
+    """The synthetic scenes of this file are drawn on a full A0 sheet."""
+    config.use_a0()
+    yield
+    config.use_default()
+
 R = config.ROBOT_RADIUS_MM + config.SAFETY_MARGIN_MM
 
 
