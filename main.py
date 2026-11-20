@@ -80,6 +80,7 @@ async def main():
             left_speed = node.v.motor.left.speed
             right_speed = node.v.motor.right.speed
             proximity = list(node.v.prox.horizontal)
+            ground = list(node.v.prox.ground.delta)    # floor under the robot: kidnapping detection
 
             # Get the latest camera measurement.
             camera_pose = vision.get_robot_pose()
@@ -100,7 +101,8 @@ async def main():
                 pose=pose,
                 proximity=proximity,
                 dt=dt,
-                tracker_event=tracker.last_event
+                localization_event=tracker.last_event,
+                ground=ground,
             )
 
             # Apply motor commands.

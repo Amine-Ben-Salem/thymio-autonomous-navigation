@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # repository root
 
 from src.local_navigation import AVOIDING, IDLE, LEFT, RIGHT, LocalNavigator  # noqa: E402
 from src.local_navigation.sensors import distance_to_prox, mirror, prox_to_distance  # noqa: E402
-from src.local_navigation.sim import SCENARIOS, World, box, run, run_scenario  # noqa: E402
+from src.local_navigation.simulation import SCENARIOS, World, box, run, run_scenario  # noqa: E402
 
 START, TARGET = (0.0, 0.0, 0.0), (800.0, 0.0)
 
@@ -148,7 +148,9 @@ class FakeThymio:
         from types import SimpleNamespace as NS
         self.world, self.pose, self.clock = world, tuple(start), 0.0
         self.targets = [0, 0]
-        self.v = NS(prox=NS(horizontal=[0] * 7), motor=NS(left=NS(speed=0), right=NS(speed=0)))
+        self.v = NS(prox=NS(horizontal=[0] * 7, ground=NS(delta=list(FLOOR))),
+                    motor=NS(left=NS(speed=0), right=NS(speed=0)))
+        self.lifted = False      # set True to simulate a kidnapping (ground sensors see nothing)
         self.props = {"name": "fake"}
         self.locked = False
         self.running = False
@@ -158,11 +160,12 @@ class FakeThymio:
 
     def _sense(self):
         self.v.prox.horizontal = [int(v) for v in self.world.prox(self.pose)]
+        self.v.prox.ground.delta = list(AIR if self.lifted else FLOOR)
         self.v.motor.left.speed, self.v.motor.right.speed = self.targets
 
     # client API
     async def sleep(self, duration):
-        from src.local_navigation.sim import move
+        from src.local_navigation.simulation import move
         self.pose = move(self.pose, *self.targets, duration)
         self.clock += duration
         self._sense()
@@ -239,7 +242,8 @@ def test_robot_test_code_on_fake_thymio():
 def test_driver_program_transpiles_to_thymio_aseba():
     from tdmclient.atranspiler import ATranspiler
     import src.local_navigation.robot_test as rt
-    aseba = ATranspiler.simple_transpile(rt.DRIVER_PROGRAM)
+    from src.robot.connection import DRIVER_PROGRAM      # moved to src/robot (shared with main.py)
+    aseba = ATranspiler.simple_transpile(DRIVER_PROGRAM)
     for expected in ("onevent drive", "motor.left.target", "motor.right.target", "call leds.top(",
                      "timer.period[0] = 100", "onevent timer0", "watchdog >= 10"):
         assert expected in aseba, (expected, aseba)
@@ -264,6 +268,93 @@ def test_set_motors_clips_to_thymio_range():
     fake.send_events = spy
     asyncio.run(scenario())
     assert fake_targets[0] == [500, -500]
+
+
+# ------------------------------------------------------------------ kidnapping (ground sensors)
+FLOOR, AIR = [800, 790], [3, 0]          # prox.ground.delta on white paper / robot lifted
+
+
+def _steps(nav, n, ground, prox=(0,) * 7, dt=0.1, **kw):
+    return [nav.step(list(prox), dt=dt, ground=ground, **kw) for _ in range(n)]
+
+
+def test_kidnapping_detected_after_lifted_time_and_while_lifted():
+    nav = LocalNavigator()
+    assert not any(c.kidnapping_detected for c in _steps(nav, 5, FLOOR))
+    cmds = _steps(nav, 6, AIR)
+    assert [c.kidnapping_detected for c in cmds] == [False] + [True] * 5     # 0.2 s = 2 steps
+    assert cmds[1].reason.startswith("kidnapping") and cmds[2].reason == ""
+    assert all(not c.active and not c.kidnapping_finished for c in cmds)
+
+
+def test_kidnapping_finished_once_after_on_floor_time():
+    nav = LocalNavigator()
+    _steps(nav, 3, AIR)
+    cmds = _steps(nav, 15, FLOOR)
+    finished = [c.kidnapping_finished for c in cmds]
+    assert finished.count(True) == 1 and finished.index(True) == 9           # 1 s = 10 steps
+    assert all(c.kidnapping_detected for c in cmds[:9])                      # still kidnapped
+    assert not any(c.kidnapping_detected for c in cmds[9:])
+    assert cmds[9].reason.startswith("kidnapping finished")
+
+
+def test_put_down_and_lifted_again_restarts_the_wait():
+    nav = LocalNavigator()
+    _steps(nav, 3, AIR)
+    _steps(nav, 5, FLOOR)                                                    # 0.5 s on the floor
+    _steps(nav, 1, AIR)                                                      # lifted again
+    finished = [c.kidnapping_finished for c in _steps(nav, 15, FLOOR)]
+    assert finished.index(True) == 9                                         # a full second again
+
+
+def test_one_sensor_on_the_floor_or_a_dark_floor_is_not_a_kidnapping():
+    for ground in ([3, 800], [800, 3], [120, 110]):                          # edge / black paper
+        assert not any(c.kidnapping_detected for c in _steps(LocalNavigator(), 20, ground)), ground
+
+
+def test_no_ground_readings_means_no_kidnapping_detection():
+    nav = LocalNavigator()
+    cmds = [nav.step([0] * 7, dt=0.1) for _ in range(20)]
+    assert not any(c.kidnapping_detected or c.kidnapping_finished for c in cmds)
+
+
+def test_kidnapping_during_avoidance_forgets_the_avoidance():
+    nav = LocalNavigator()
+    assert _steps(nav, 1, FLOOR, prox=(0, 2500, 3000, 1500, 0, 0, 0))[0].active
+    lifted = _steps(nav, 2, AIR, prox=(0, 2500, 3000, 1500, 0, 0, 0))
+    assert lifted[-1].kidnapping_detected and not lifted[-1].active and not nav.active
+    _steps(nav, 10, FLOOR)                                                   # back, nothing in front
+    cmd = _steps(nav, 1, FLOOR)[0]
+    assert not cmd.active and not cmd.kidnapping_detected
+
+
+def test_kidnapping_goes_through_the_fsm():
+    """Gabin's RobotFSM: lifted -> KIDNAPPING with the motors stopped; put down elsewhere -> path
+    replanned from the new pose -> GLOBAL again."""
+    from src.fsm import RobotFSM, State
+    from src.vision import Map, config
+
+    saved = config.ARENA_W_MM, config.ARENA_H_MM, dict(config.CORNER_IDS)
+    config.use_arena(1000.0, 700.0)
+    try:
+        fsm = RobotFSM(Map(1000.0, 700.0, []), goal=(900.0, 350.0), map_sensors=False)
+        pose, prox = (100.0, 350.0, 0.0), [0] * 7
+        cmds = [fsm.step(pose, prox, 0.1, ground=FLOOR) for _ in range(3)]
+        assert cmds[-1].state == State.GLOBAL and max(cmds[-1].left, cmds[-1].right) > 0
+
+        cmds = [fsm.step(pose, prox, 0.1, ground=AIR) for _ in range(5)]
+        assert all(c.state == State.KIDNAPPING and c.left == 0 and c.right == 0 for c in cmds[1:])
+
+        pose = (500.0, 150.0, 1.0)                                           # put down elsewhere
+        cmds = [fsm.step(pose, prox, 0.1, ground=FLOOR) for _ in range(12)]
+        reasons = [c.reason for c in cmds]
+        assert "Kidnapping finished: path replanned" in reasons, reasons
+        i = reasons.index("Kidnapping finished: path replanned")
+        assert all(c.state == State.KIDNAPPING and c.left == c.right == 0 for c in cmds[:i])
+        assert cmds[-1].state == State.GLOBAL
+        assert np.allclose(fsm.global_nav.path[0], pose[:2])                 # replanned from the new pose
+    finally:
+        config.ARENA_W_MM, config.ARENA_H_MM, config.CORNER_IDS = saved
 
 
 if __name__ == "__main__":

@@ -14,6 +14,10 @@ Algorithm (Bug-style wall following):
    seen for `clear_time`.
 5. HAND BACK: on the step where avoidance ends, the command has `finished=True`; the caller (main FSM)
    should then replan from the current pose (see README.md).
+6. KIDNAPPING: given the ground sensors (`ground`), when neither of them sees the floor for
+   `lifted_time`, the robot was picked up: the avoidance is forgotten and every command has
+   `kidnapping_detected=True` until the robot has been back on the floor for `on_floor_time`. That step
+   has `kidnapping_finished=True`: the caller relocalises and replans.
 
 Everything is written for "obstacle on the left" and mirrored for the right (sensors and wheels
 swapped, bearing negated), so both sides behave identically.
@@ -34,6 +38,7 @@ from .sensors import as_prox_array, mirror
 
 IDLE = "idle"
 AVOIDING = "avoiding"
+KIDNAPPED = "kidnapped"
 
 LEFT = "left"     # obstacle kept on the robot's left: the robot goes around it clockwise
 RIGHT = "right"   # obstacle kept on the robot's right: counter-clockwise
@@ -58,8 +63,12 @@ class LocalCommand:
     finished: True only on the step where an avoidance ends: replan / resume the global path now.
     target_blocked: with finished, the target given to step() is under/against the obstacle and
               cannot be reached: skip to the next waypoint (do not replan to the same point).
-    reason:   why the avoidance started/ended ("obstacle", "target on free side", "clear",
-              "target blocked", "too long" ...), for logs.
+    kidnapping_detected: True while the robot is off the floor (picked up), and until it has been
+              back on the floor for config.on_floor_time: stop the motors, do not plan.
+    kidnapping_finished: True only on the step where the kidnapping ends (robot back on the floor
+              and still): relocalise and replan now. Both need `ground` in step().
+    reason:   why the avoidance or the kidnapping started/ended ("obstacle", "target on free side",
+              "clear", "target blocked", "too long", "kidnapping: ..."), for logs.
     """
     active: bool
     left: float = 0.0
@@ -68,6 +77,8 @@ class LocalCommand:
     side: Optional[str] = None
     finished: bool = False
     target_blocked: bool = False
+    kidnapping_detected: bool = False
+    kidnapping_finished: bool = False
     reason: str = ""
 
 
@@ -78,6 +89,12 @@ class LocalNavigator:
 
     def reset(self):
         """Forget everything (e.g. after a kidnapping or a new goal)."""
+        self._reset_avoidance()
+        self.kidnapped = False
+        self._no_floor_time = 0.0
+        self._floor_time = 0.0
+
+    def _reset_avoidance(self):
         self.state = IDLE
         self.side: Optional[str] = None
         self.avoid_dist = 0.0
@@ -104,7 +121,7 @@ class LocalNavigator:
     # ------------------------------------------------------------------ main entry
     def step(self, prox: Sequence[float], pose: Optional[Sequence[float]] = None,
              target: Optional[Sequence[float]] = None, dt: Optional[float] = None,
-             can_skip: bool = True) -> LocalCommand:
+             can_skip: bool = True, ground: Optional[Sequence[float]] = None) -> LocalCommand:
         """One control step.
 
         prox:     node.v.prox.horizontal (7 values).
@@ -112,12 +129,18 @@ class LocalNavigator:
         target:   (x, y) point the robot is heading for (current waypoint or goal), or None.
         dt:       seconds since the previous call; measured with time.monotonic() if None.
         can_skip: False when target is the final goal: never report it blocked, keep going around.
+        ground:   node.v.prox.ground.delta (2 values) for the kidnapping detection, or None (no detection).
         """
         cfg = self.cfg
         p = as_prox_array(prox)
         dt = self._dt(dt)
         moved, turned = self._moved(pose)
         has_nav = pose is not None and target is not None
+
+        if ground is not None:
+            kidnapping = self._check_ground(ground, dt)
+            if kidnapping is not None:
+                return kidnapping
 
         if self.state == IDLE:
             self._time_since_exit += dt
@@ -172,6 +195,32 @@ class LocalNavigator:
                             side=self.side, reason=reason)
 
     # ------------------------------------------------------------------ internals
+    def _check_ground(self, ground, dt):
+        """Kidnapping detection with the ground sensors. A command while kidnapped, else None."""
+        cfg = self.cfg
+        g = np.asarray(ground, dtype=float).reshape(-1)[:2]
+        if np.all(g < cfg.ground_threshold):       # neither sensor sees the floor
+            self._no_floor_time += dt
+            self._floor_time = 0.0
+        else:
+            self._floor_time += dt
+            self._no_floor_time = 0.0
+        eps = 1e-6                                  # 10 x 0.1 s must count as 1 s
+        if not self.kidnapped:
+            if self._no_floor_time < cfg.lifted_time - eps:
+                return None
+            self._reset_avoidance()                 # it will be put down somewhere else
+            self.kidnapped = True
+            self.state = KIDNAPPED
+            return LocalCommand(active=False, state=KIDNAPPED, kidnapping_detected=True,
+                                reason="kidnapping: no floor under the robot")
+        if self._floor_time >= cfg.on_floor_time - eps:
+            self.kidnapped = False
+            self.state = IDLE
+            return LocalCommand(active=False, state=IDLE, kidnapping_finished=True,
+                                reason="kidnapping finished: back on the floor")
+        return LocalCommand(active=False, state=KIDNAPPED, kidnapping_detected=True)
+
     def _start(self, p, pose, target):
         self.state = AVOIDING
         self.avoid_dist = 0.0

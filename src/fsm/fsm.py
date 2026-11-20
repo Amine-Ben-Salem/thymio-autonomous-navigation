@@ -96,8 +96,11 @@ class RobotFSM:
         self.state = State.GLOBAL
         return True
         
-    def step(self, pose, proximity, dt, localization_event=None):
-        """Update FSM using filtered pose and proximity sensors."""
+    def step(self, pose, proximity, dt, localization_event=None, ground=None):
+        """Update FSM using filtered pose and proximity sensors.
+
+        ground: prox.ground.delta (2 values) for the kidnapping detection of the local navigation.
+        """
 
         if self.state in (State.ERROR, State.GOAL):
             return Command(state=self.state, reason=self.reason)
@@ -118,7 +121,8 @@ class RobotFSM:
 
         # Update local navigation
         local = self.local_nav.step(
-            self._proximity_with_map(proximity, pose), pose, target, dt, can_skip=not final_target
+            self._proximity_with_map(proximity, pose), pose, target, dt, can_skip=not final_target,
+            ground=ground,
         )
 
         # Kidnapping detected

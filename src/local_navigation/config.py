@@ -3,7 +3,7 @@
 All proximity values are raw Thymio `prox.horizontal` readings (0 = nothing, ~4500 = touching).
 All speeds are Thymio motor units (the calibration converts them to mm/s, ~0.35 mm/s per unit).
 
-The thresholds were tuned in the simulator (src/local_navigation/sim.py) with the sensor model of
+The thresholds were tuned in the simulator (src/local_navigation/simulation.py) with the sensor model of
 sensors.py. They must be checked on the real robot with notebooks/local_navigation_test.ipynb.
 """
 from dataclasses import dataclass
@@ -62,6 +62,16 @@ class LocalNavConfig:
     w_bearing_side: float = 0.5      # weight of "which side the target is on"
     side_memory_mm: float = 200.0    # re-entering within this distance of the last exit keeps the side
     side_memory_s: float = 4.0       # same, in time, when there is no pose
+
+    # --- Kidnapping: the robot is picked up (ground sensors) --------------------------------------
+    # prox.ground.delta (2 values, left and right): light reflected by the surface under the robot,
+    # 0..1023 (course tutorial). High on the floor, about 0 in the air.
+    # TODO measure on the arena (test notebook, section 5b): white paper, black obstacles and markers,
+    # lifted. The threshold must be below the black surfaces, or driving over one looks like a kidnapping.
+    ground_threshold: float = 50.0   # both sensors below this = no floor under the robot
+    lifted_time: float = 0.2         # s without floor before kidnapping_detected (ignores a bump)
+    on_floor_time: float = 1.0       # s back on the floor before kidnapping_finished: the robot is put
+                                     # down and still, and the camera and the filter relocalise it
 
     default_dt: float = 0.1          # s, used when step() gets no dt and cannot measure it
     # (prox.horizontal is updated at 10 Hz, so a 0.1 s control period uses every new reading)
