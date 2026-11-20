@@ -60,6 +60,6 @@ Open `notebooks/ipad_test_arena.html` on an iPad (Safari, landscape, full bright
 
 ## To measure on the real set-up (then update `config.py`)
 - printed marker sizes (ruler);
-- robot radius: largest distance from the wheel-axle midpoint to the robot outline (`ROBOT_RADIUS_MM`);
+- robot half-width (`ROBOT_RADIUS_MM`, 55 mm with a 25 mm margin: valid because motion control turns in arcs, see `config.py`);
 - robot marker height above the paper, and its offset from the wheel axle (spin on the spot, fit a circle);
 - camera noise R: σx, σy, σθ from ~200 frames of a still robot, at several places in the arena.

@@ -33,41 +33,14 @@ import time
 from pathlib import Path
 
 from .local_navigator import LocalNavigator
-from .sim import goto_command
+from .simulation import goto_command
+from src.robot import (connect, disconnect, set_motors, LED_GO, LED_AVOID, LED_DONE, LED_OFF)
 
 ROOT = Path(__file__).resolve().parents[2]
 DT = 0.1             # s, control period. prox.horizontal is updated at 10 Hz ("prox" event), no use going faster
 CRUISE = 120         # Thymio units when no obstacle
 GOAL_TOL = 30        # mm
 DEADBAND = 10        # measured speeds below this are 0 (Thymio units)
-MAX_TARGET = 500     # motor.*.target range is -500..500
-LED_GO, LED_AVOID, LED_DONE, LED_OFF = [0, 32, 0], [32, 12, 0], [0, 0, 32], [0, 0, 0]
-
-WATCHDOG_S = 1.0     # the robot stops if it receives no command for this long
-# Runs on the robot (transpiled to Aseba by tdmclient, as %%run_python does in the tutorial).
-DRIVER_PROGRAM = f"""
-watchdog = 0
-timer_period[0] = 100
-
-@onevent
-def drive(left, right, red, green, blue):
-    global motor_left_target, motor_right_target, watchdog
-    motor_left_target = left
-    motor_right_target = right
-    nf_leds_top(red, green, blue)
-    watchdog = 0
-
-@onevent
-def timer0():
-    global watchdog, motor_left_target, motor_right_target
-    watchdog += 1
-    if watchdog >= {round(WATCHDOG_S / 0.1)}:
-        watchdog = {round(WATCHDOG_S / 0.1)}
-        motor_left_target = 0
-        motor_right_target = 0
-"""
-_DRIVER_NODES = {}   # id(node) -> last top LED colour, for the nodes running DRIVER_PROGRAM
-
 
 def load_calibration(robot):
     """(speed_factor, wheelbase_mm) from data/calibration/robot_<robot>/calibration.json."""
@@ -88,54 +61,6 @@ def dead_reckoning(pose, left, right, dt, speed_factor, wheelbase):
     th_mid = th + w * dt / 2
     return (x + v * dt * math.cos(th_mid), y + v * dt * math.sin(th_mid),
             (th + w * dt + math.pi) % (2 * math.pi) - math.pi)
-
-
-async def connect(client=None, use_driver=True):
-    """Connect to the first Thymio, lock it and load DRIVER_PROGRAM. Returns (client, node)."""
-    from tdmclient import ClientAsync
-    client = client or ClientAsync()
-    node = await client.wait_for_node()
-    await node.lock()
-    await node.wait_for_variables({"prox.horizontal", "motor.left.speed", "motor.right.speed"})
-    print("connected to", node.props["name"])
-    if use_driver:
-        await load_driver(node)
-    return client, node
-
-
-async def load_driver(node):
-    """Load DRIVER_PROGRAM on the robot; set_motors() then sends `drive` events."""
-    from tdmclient.atranspiler import ATranspiler
-    await node.register_events([("drive", 5)])
-    error = await node.compile(ATranspiler.simple_transpile(DRIVER_PROGRAM))
-    if error is not None:
-        raise RuntimeError(f"the driver program did not compile on the robot: {error}")
-    await node.run()
-    _DRIVER_NODES[id(node)] = list(LED_OFF)
-    print(f"driver program running on the robot (watchdog {WATCHDOG_S} s)")
-
-
-async def set_motors(node, left, right, led=None):
-    """Motor targets (Thymio units, clipped to ±500) and optionally the top LED colour (0..32 each)."""
-    left = int(round(max(-MAX_TARGET, min(MAX_TARGET, left))))
-    right = int(round(max(-MAX_TARGET, min(MAX_TARGET, right))))
-    if id(node) in _DRIVER_NODES:
-        if led is not None:
-            _DRIVER_NODES[id(node)] = [int(c) for c in led]
-        await node.send_events({"drive": [left, right, *_DRIVER_NODES[id(node)]]})
-    else:
-        v = {"motor.left.target": [left], "motor.right.target": [right]}
-        if led is not None:
-            v["leds.top"] = [int(c) for c in led]
-        await node.set_variables(v)
-
-
-async def disconnect(node):
-    """Stop the motors, stop the driver program and release the robot."""
-    await set_motors(node, 0, 0, LED_OFF)
-    if _DRIVER_NODES.pop(id(node), None) is not None:
-        await node.stop()
-    await node.unlock()
 
 
 async def show_sensors(client, node, duration=10.0, period=0.2):

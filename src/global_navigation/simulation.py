@@ -3,9 +3,9 @@ import matplotlib.pyplot as plt
 import matplotlib.image as mpimg
 from ipywidgets import interact
 
-from src.global_navigation.pathfinding import global_path_find
-from src.global_navigation.extract_segments import extract_segments
-from src.global_navigation.global_navigation import GlobalNavigation
+from .pathfinding import global_path_find
+from .extract_segments import extract_segments
+from .global_navigator import GlobalNavigator
 
 def simulate_global_navigation(image_path, algo="A*"):
     import io
