@@ -75,10 +75,18 @@ MARKER_MASK_MARGIN_MM = 25.0  # white border kept around masked markers
 
 # --------------------------------------------------------------------------- global-navigation graph
 # Obstacles are grown by ROBOT_RADIUS_MM + SAFETY_MARGIN_MM before building the
-# visibility graph (graph.py). Radius = largest distance from the wheel-axle
-# midpoint (the pose) to the outline of the robot: measure it on the Thymio.
-ROBOT_RADIUS_MM = 80.0
-SAFETY_MARGIN_MM = 15.0
+# visibility graph (graph.py): 55 + 25 = 80 mm, decided with the team.
+# - ROBOT_RADIUS_MM is the HALF-WIDTH of the Thymio (~110 mm wide), not its largest
+#   radius: enough while the robot drives along a path segment.
+# - It holds only because motion control turns in arcs (forward-only, no pivot in
+#   place, see src/motion_control). The pose is the wheel-axle midpoint, 80 mm behind
+#   the front: the front corners are ~97 mm from it, so a pivot in place needs about
+#   110 mm free (97 + margin), more than this growth gives near a waypoint.
+# - The margin covers the camera error, the path-following error of motion control and
+#   the drift of the filter while the camera does not see the robot (1-2 cm).
+# Before (largest radius): 80 + 15 = 95 mm, i.e. 190 mm needed between two obstacles.
+ROBOT_RADIUS_MM = 55.0
+SAFETY_MARGIN_MM = 25.0
 ARC_STEP_DEG = 30.0           # grown corners: one tangent edge per 30 deg of arc
 
 
