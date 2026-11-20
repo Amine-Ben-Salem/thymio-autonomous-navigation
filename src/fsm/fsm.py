@@ -8,10 +8,20 @@ from enum import Enum, auto
 from math import dist
 from typing import Callable, Optional
 
+import numpy as np
+
 from ..vision import visibility_graph, grow_obstacles
+from ..vision.graph import grow_polygon
 from ..global_navigation import GlobalNavigator, global_path_find
 from ..local_navigation import LocalNavigator
+from ..local_navigation.simulation import World
 from ..motion_control import MotionController
+
+# The obstacles of the map are flat (black paper): the proximity sensors do not see them, so the local
+# navigation would drive over them while it goes around a physical obstacle. While it avoids, the FSM adds
+# the readings the sensors WOULD give if the map obstacles were walls (ray casting from the filtered pose,
+# same sensor model as the local-navigation simulator), grown by this margin for the pose error.
+MAP_SENSOR_MARGIN_MM = 15.0
 
 
 class State(Enum):
@@ -34,11 +44,13 @@ class Command:
 class RobotFSM:
     def __init__(self, world_map, goal, motion_controller=None,
                  waypoint_tolerance=20.0, goal_tolerance=30.0,
-                 planner="A*", local_nav=None):
+                 planner="A*", local_nav=None, map_sensors=True, map_sensor_margin=MAP_SENSOR_MARGIN_MM):
         """motion_controller(pose, target) -> (left_speed, right_speed).
 
         The external control module must be adapted to this callable signature.
         world_map is the result of vision.build_map(); goal=(x,y) in mm.
+        map_sensors: give the map obstacles to the local navigation as virtual proximity readings
+        while it avoids (see MAP_SENSOR_MARGIN_MM).
         """
         self.world_map = world_map
         self.goal = tuple(goal) if goal is not None else None
@@ -48,9 +60,26 @@ class RobotFSM:
         self.planner = planner
         self.local_nav = local_nav if local_nav is not None else LocalNavigator()
         self.grown_obstacles = grow_obstacles(world_map)
+        obstacles = getattr(world_map, "obstacles", [])
+        self.map_world = (World([grow_polygon(p, map_sensor_margin) for p in obstacles])
+                          if map_sensors and len(obstacles) else None)
+        self.last_virtual_prox = None      # virtual readings of the last step (None when not used)
         self.global_nav = None
         self.state = State.INIT
         self.reason = ""
+
+    def _proximity_with_map(self, proximity, pose):
+        """Real readings, plus the map obstacles seen as walls while the local navigation avoids
+        (or is about to start, so that it chooses its side knowing them)."""
+        self.last_virtual_prox = None
+        if self.map_world is None or pose is None:
+            return proximity
+        avoiding = getattr(self.local_nav, "active", False)
+        in_way = getattr(self.local_nav, "obstacle_in_way", None)
+        if not (avoiding or (in_way is not None and in_way(proximity))):
+            return proximity
+        self.last_virtual_prox = self.map_world.prox(pose[:3])
+        return list(np.maximum(np.asarray(proximity, dtype=float), self.last_virtual_prox))
 
     def _plan(self, pose):
         segments, start, goal = visibility_graph(
@@ -102,7 +131,8 @@ class RobotFSM:
 
         # Call exactly once per cycle: its own internal FSM handles the hysteresis.
         final_target = dist(target, self.goal) < 1e-6
-        local = self.local_nav.step(proximity, pose, target, dt, can_skip=not final_target)
+        local = self.local_nav.step(self._proximity_with_map(proximity, pose), pose, target, dt,
+                                    can_skip=not final_target)
         
         if local.finished:
             if local.target_blocked and not final_target:
