@@ -30,6 +30,7 @@ class State(Enum):
     LOCAL = auto()
     GOAL = auto()
     ERROR = auto()
+    KIDNAPPING = auto() 
 
 
 @dataclass
@@ -94,66 +95,85 @@ class RobotFSM:
         self.global_nav = GlobalNavigator(path, tolerance=self.waypoint_tolerance)
         self.state = State.GLOBAL
         return True
+        
+    def step(self, pose, proximity, dt, localization_event=None):
+        """Update FSM using filtered pose and proximity sensors."""
 
-    def step(self, pose, proximity, dt, tracker_event=None):
-        """One decision per cycle. Never performs motor I/O itself.
-
-        pose: PoseTracker.update(...) result; proximity: 7 horizontal sensors.
-        tracker_event: PoseTracker.last_event (optional).
-        """
         if self.state in (State.ERROR, State.GOAL):
             return Command(state=self.state, reason=self.reason)
-        if pose is None:
-            return Command(state=self.state, reason="Waiting for initial filtered pose")
+
         if self.goal is None:
             self.state, self.reason = State.ERROR, "Goal unknown"
             return Command(state=self.state, reason=self.reason)
 
+        if pose is None:
+            return Command(state=self.state, reason="Waiting for filtered pose")
+
+        # Get current target
+        target = self.global_nav.get_target(pose[:2]) if self.global_nav is not None else self.goal
+        if target is None:
+            target = self.goal
+
+        final_target = dist(target, self.goal) < 1e-6
+
+        # Update local navigation
+        local = self.local_nav.step(
+            self._proximity_with_map(proximity, pose), pose, target, dt, can_skip=not final_target
+        )
+
+        # Kidnapping detected
+        if getattr(local, "kidnapping_detected", False):
+            self.state = State.KIDNAPPING
+            return Command(state=self.state, reason="Kidnapping detected")
+
+        # Kidnapping in progress
+        if self.state == State.KIDNAPPING:
+            if getattr(local, "kidnapping_finished", False):
+                self.local_nav.reset()
+
+                if not self._plan(pose):
+                    return Command(state=self.state, reason=self.reason)
+
+                return Command(state=State.GLOBAL, reason="Kidnapping finished: path replanned")
+
+            return Command(state=self.state, reason="Kidnapping in progress")
+
+        # Goal reached
         if dist(pose[:2], self.goal) <= self.goal_tolerance:
             self.local_nav.reset()
             self.state = State.GOAL
             return Command(state=self.state, reason="Goal reached")
 
-        if tracker_event == "reset":
+        # Localization reset
+        if localization_event == "reset":
             self.local_nav.reset()
+
             if not self._plan(pose):
                 return Command(state=self.state, reason=self.reason)
-            return Command(state=self.state, reason="Tracker reset: path replanned")
 
+            return Command(state=State.GLOBAL, reason="Localization reset: path replanned")
+
+        # Initial path
         if self.state == State.INIT:
             if not self._plan(pose):
                 return Command(state=self.state, reason=self.reason)
 
-        target = self.global_nav.get_target(pose[:2])
-        if target is None:
-            # Do not blindly assume arrival if the final waypoint tolerance is larger than the physical goal tolerance.
-            target = self.goal
+            return Command(state=State.GLOBAL, reason="Initial path computed")
 
-        # Call exactly once per cycle: its own internal FSM handles the hysteresis.
-        final_target = dist(target, self.goal) < 1e-6
-        local = self.local_nav.step(self._proximity_with_map(proximity, pose), pose, target, dt,
-                                    can_skip=not final_target)
-        
+        # Local avoidance completed
         if local.finished:
-            if local.target_blocked and not final_target:
-                # Local planner explicitly advises skipping this waypoint.
-                self.global_nav.index += 1
-                self.state = State.GLOBAL
-                return Command(state=self.state, reason="Blocked intermediate waypoint skipped")
-            # Otherwise build a fresh global path from the newly estimated pose.
             if not self._plan(pose):
                 return Command(state=self.state, reason=self.reason)
-            return Command(state=self.state, reason="Avoidance finished: replanned")
 
-        # LOCAL: direct motor commands, bypassing motion control
+            return Command(state=State.GLOBAL, reason="Local navigation finished: path replanned")
+
+        # Local navigation overrides motion control
         if local.active:
             self.state = State.LOCAL
             return Command(local.left, local.right, self.state, tuple(target), local.reason)
 
-        # GLOBAL: track the next waypoint
+        # Global waypoint tracking
         self.state = State.GLOBAL
-        left, right = self.motion_controller.compute(pose, target) \
-            if hasattr(self.motion_controller, "compute") \
-            else self.motion_controller(pose, target)
+        left, right = self.motion_controller.compute(pose, target)
 
         return Command(left, right, self.state, tuple(target))
