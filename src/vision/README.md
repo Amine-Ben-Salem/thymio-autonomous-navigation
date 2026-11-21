@@ -61,10 +61,13 @@ Tests: `python -m pytest notebooks/test_vision.py notebooks/test_graph.py -q` ·
 
 ## Test without printing: iPad arena
 Open `notebooks/ipad_test_arena.html` on an iPad (Safari, landscape, full brightness). It shows the 4 corner markers, a draggable robot and goal, two obstacles, and the **true** robot pose at the bottom. Then run
-`python notebooks/vision_live.py --camera N --ipad W H` with `W H` as printed on the page, and compare the printed pose with the true one. `config.use_ipad_test(W, H)` switches every setting to the small arena (marker sizes, robot marker flat, map parameters); `config.use_arena()` switches back. The iPad page follows the same rule: arena corners = outer corners of the corner markers.
+`python notebooks/vision_live.py --camera N --ipad W H` with `W H` as printed on the page, and compare the printed pose with the true one. `config.use_ipad_test(W, H)` switches every setting to the small arena (marker sizes, robot marker flat, map parameters); `config.use_default()` switches back. The iPad page follows the same rule: arena corners = outer corners of the corner markers.
+
+## Another rectangle with the same printed markers
+`python notebooks/vision_live.py --camera N --arena W H` (or `config.use_arena(W, H)`), with `W H` = measured distances between the **outer** corners of markers 0 → 1 and 0 → 3. Only the corner positions change. `config.use_a0()` = an A0-sized arena (1189 × 841 mm), used by `test_graph.py`.
 
 ## To measure on the real set-up (then update `config.py`)
 - printed marker sizes (ruler);
-- robot radius: largest distance from the wheel-axle midpoint to the robot outline (`ROBOT_RADIUS_MM`);
+- robot half-width (`ROBOT_RADIUS_MM`, 55 mm with a 25 mm margin: valid because motion control turns in arcs, see `config.py`);
 - robot marker height above the paper, and its offset from the wheel axle (spin on the spot, fit a circle);
 - camera noise R: σx, σy, σθ from ~200 frames of a still robot, at several places in the arena.

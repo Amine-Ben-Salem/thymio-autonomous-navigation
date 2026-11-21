@@ -4,3 +4,4 @@ opencv-contrib-python>=4.7
 tdmclient
 jupyter
 pytest
+ipywidgets>=8,<9

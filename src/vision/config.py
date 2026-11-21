@@ -19,6 +19,8 @@ import numpy as np
 PAPER_MARGIN_MM = 10.0
 ARENA_W_MM = 3 * 420.0 - 2 * PAPER_MARGIN_MM   # 1240 mm, long edge  -> x
 ARENA_H_MM = 2 * 297.0 - 2 * PAPER_MARGIN_MM   # 574 mm,  short edge -> y
+# Full A0-sized arena with the same markers (config.use_a0()): outer-corner distances.
+A0_W_MM, A0_H_MM = 1189.0, 841.0
 
 # --------------------------------------------------------------------------- markers
 ARUCO_DICT = "DICT_4X4_50"
@@ -47,7 +49,7 @@ ROBOT_SIZE_MM = 50.0   # a bit larger: the heading comes from this marker alone
 GOAL_SIZE_MM = 40.0
 
 # Height of the marker surface above the paper (measure on the real robot).
-ROBOT_MARKER_HEIGHT_MM = 50.0
+ROBOT_MARKER_HEIGHT_MM = 60.0
 GOAL_MARKER_HEIGHT_MM = 0.0
 
 # Offset from the robot-marker centre to the wheel-axle midpoint, in the robot
@@ -55,7 +57,7 @@ GOAL_MARKER_HEIGHT_MM = 0.0
 MARKER_TO_AXLE_MM = np.array([0.0, 0.0])
 
 # --------------------------------------------------------------------------- camera
-CAMERA_INDEX = 0          # iPhone (Continuity Camera) is often 0 or 1 on a Mac
+CAMERA_INDEX = 1          # AUKEY USB webcam (the laptop's own camera is 0); list them with webcam_check.py --list
 FRAME_W, FRAME_H = 1920, 1080
 # Horizontal field of view, used only to estimate the camera position for the
 # height (parallax) correction. iPhone 15 main camera ~ 26 mm equiv. -> ~69 deg.
@@ -83,17 +85,28 @@ MARKER_MASK_MARGIN_MM = 12.0  # band erased around the corner markers (also hide
 
 # --------------------------------------------------------------------------- global-navigation graph
 # Obstacles are grown by ROBOT_RADIUS_MM + SAFETY_MARGIN_MM before building the
-# visibility graph (graph.py). Radius = largest distance from the wheel-axle
-# midpoint (the pose) to the outline of the robot: measure it on the Thymio.
-ROBOT_RADIUS_MM = 80.0
-SAFETY_MARGIN_MM = 15.0
+# visibility graph (graph.py): 55 + 25 = 80 mm, decided with the team.
+# - ROBOT_RADIUS_MM is the HALF-WIDTH of the Thymio (~110 mm wide), not its largest
+#   radius: enough while the robot drives along a path segment.
+# - It holds while motion control turns in forward arcs (see src/motion_control). It
+#   turns in place only when the target is more than 60 deg off its heading (start,
+#   after an avoidance or a replan). The pose is the wheel-axle midpoint, 80 mm behind
+#   the front: the front corners are ~97 mm from it, so a turn in place needs about
+#   110 mm free (97 + margin), more than this growth gives near a waypoint.
+#   In simulation with a rectangular body, the corners came within 1 mm of an obstacle
+#   in tight turns with 80 mm; with a margin of 35 (90 mm) they stayed > 30 mm away.
+# - The margin covers the camera error, the path-following error of motion control and
+#   the drift of the filter while the camera does not see the robot (1-2 cm).
+# Before (largest radius): 80 + 15 = 95 mm, i.e. 190 mm needed between two obstacles.
+ROBOT_RADIUS_MM = 55.0
+SAFETY_MARGIN_MM = 25.0
 ARC_STEP_DEG = 30.0           # grown corners: one tangent edge per 30 deg of arc
 
 
 # =========================================================================== iPad test
 # Everything above is for the real A3 arena. use_ipad_test() switches all the
 # settings to the small arena shown by notebooks/ipad_test_arena.html, so the
-# whole pipeline can be tested without printing anything; use_arena() switches back.
+# whole pipeline can be tested without printing anything; use_default() switches back.
 # Lengths on the iPad are "page mm" (1 CSS px = 25.4/132 mm, close to real mm on
 # most iPads). The page and the vision use the same unit, so the comparison holds
 # even if it is not exactly a real mm.
@@ -101,7 +114,7 @@ IPAD_CORNER_SIZE_MM = 24.0
 IPAD_ROBOT_SIZE_MM = 20.0
 IPAD_GOAL_SIZE_MM = 20.0
 
-_ARENA_SETTINGS = {k: v for k, v in dict(globals()).items() if k.isupper()}
+_DEFAULT_SETTINGS = {k: v for k, v in dict(globals()).items() if k.isupper()}
 
 
 def use_ipad_test(width_mm, height_mm):
@@ -125,6 +138,20 @@ def use_ipad_test(width_mm, height_mm):
     )
 
 
-def use_arena():
-    """Back to the real A3 arena (the default)."""
-    globals().update({k: (v.copy() if hasattr(v, "copy") else v) for k, v in _ARENA_SETTINGS.items()})
+def use_arena(width_mm, height_mm):
+    """Arena of another size with the same printed markers (e.g. a test rectangle on a table):
+    width/height = distances between the OUTER corners of the corner markers (0 -> 1 and
+    0 -> 3), measured. Only the corner positions change; everything else keeps its setting.
+    Use the obstacle map only if the whole rectangle is white paper."""
+    w, h = float(width_mm), float(height_mm)
+    globals().update(ARENA_W_MM=w, ARENA_H_MM=h, CORNER_IDS=_corners(w, h))
+
+
+def use_a0():
+    """A0-sized arena (1189 x 841 mm between the outer corners) with the same markers."""
+    use_arena(A0_W_MM, A0_H_MM)
+
+
+def use_default():
+    """Back to the settings of this file (the real A3 arena), e.g. after use_ipad_test() or use_arena()."""
+    globals().update({k: (v.copy() if hasattr(v, "copy") else v) for k, v in _DEFAULT_SETTINGS.items()})

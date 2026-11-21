@@ -15,6 +15,14 @@ from src.vision import MockVision, StaticSource, Vision  # noqa: E402
 from src.vision import config, synthetic  # noqa: E402
 from src.vision.geometry import wrap_angle  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def default_arena():
+    """The synthetic scenes of this file are drawn on the default arena (6 A3 sheets)."""
+    config.use_default()
+    yield
+    config.use_default()
+
 OBSTACLES = [np.array([[300, 200], [500, 200], [520, 400], [320, 380]], float),
              np.array([[700, 330], [850, 290], [890, 470], [740, 500]], float),
              np.array([[950, 130], [1050, 100], [1080, 280]], float)]
@@ -184,12 +192,12 @@ IPAD_OBS = [np.array([[66, 55], [93, 52], [95, 78], [68, 80]], float),
 
 @pytest.fixture
 def ipad(monkeypatch):
-    """Switch to the iPad settings for one test, then back to the A3 arena."""
+    """Switch to the iPad settings for one test, then back to the default."""
     config.use_ipad_test(IPAD_W, IPAD_H)
     monkeypatch.setattr(synthetic, "TEX_PX_PER_MM", 8.0)   # finer texture for the small arena
     monkeypatch.setattr(synthetic, "TABLE_MARGIN_MM", 30.0)
     yield dict(camera_centre=(IPAD_W / 2, IPAD_H / 2, 400.0), yaw_deg=4.0, tilt_deg=8.0)
-    config.use_arena()
+    config.use_default()
 
 
 @pytest.mark.parametrize("pose", [(45, 40, 0.0), (140, 80, 2.0), (100, 60, -1.0), (145, 35, 3.0)])
@@ -214,10 +222,13 @@ def test_ipad_map_and_graph(ipad):
 
 
 def test_ipad_settings_switch_back():
+    height = config.ROBOT_MARKER_HEIGHT_MM             # measured on the robot, not a fixed value
     config.use_ipad_test(IPAD_W, IPAD_H)
     assert config.CORNER_IDS[2] == (IPAD_W, IPAD_H) and config.ROBOT_MARKER_HEIGHT_MM == 0.0
-    config.use_arena()
-    assert config.CORNER_IDS[2] == (1240.0, 574.0) and config.ROBOT_MARKER_HEIGHT_MM == 50.0
+    config.use_default()
+    default = config._DEFAULT_SETTINGS
+    assert config.CORNER_IDS[2] == (default["ARENA_W_MM"], default["ARENA_H_MM"])
+    assert config.ROBOT_MARKER_HEIGHT_MM == height
 
 
 def test_ipad_page_markers():
