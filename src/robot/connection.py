@@ -65,6 +65,7 @@ async def connect(client=None, use_driver=True):
 
     await node.wait_for_variables({
         "prox.horizontal",
+        "prox.ground.delta",      # floor under the robot (kidnapping)
         "motor.left.speed",
         "motor.right.speed"
     })

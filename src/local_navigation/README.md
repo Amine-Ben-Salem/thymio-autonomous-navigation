@@ -47,6 +47,13 @@ simulator or on the robot, and plugged into the main loop unchanged.
    - Safety net: after 2.5 m (or 90 s) of following, give up and ask for a replan (dead end).
    - Without pose/target (robot tested alone): leave after 1 s with nothing seen.
 5. **Hand back.** `finished=True` on that step.
+6. **Kidnapping** (when `step()` gets `ground=node.v.prox.ground.delta`): when neither ground sensor sees
+   the floor (both below `ground_threshold`) for 0.2 s, the robot was picked up. The avoidance is
+   forgotten, and every command has `kidnapping_detected=True` (the FSM stops in `KIDNAPPING`) until
+   the robot has been back on the floor for 1 s. That step has `kidnapping_finished=True`: the FSM
+   replans from the new pose. The 1 s gives the camera and the filter time to relocalise the robot.
+   Requiring both sensors and 0.2 s means a bump, a table edge under one sensor, or a black surface
+   (if `ground_threshold` is measured below it, test notebook section 5b) is not taken for a kidnapping.
 
 Everything is written for "obstacle on the left" and mirrored for the right (sensors and wheels
 swapped, bearing negated), so both sides behave identically. A test checks this.
@@ -143,7 +150,7 @@ final goal (`can_skip=False`).
 From the repository root:
 ```bash
 python -m pytest src/local_navigation -q                # tests (or: python -m src.local_navigation.test_local_navigation)
-python -m src.local_navigation.simulation                      # all scenarios; --scenario "wide wall" --animate
+python -m src.local_navigation.simulation                    # all scenarios; --scenario "wide wall" --animate
 python -m src.local_navigation.robot_test sensors       # robot: live readings
 python -m src.local_navigation.robot_test target --dist 800 --robot baptiste
 ```

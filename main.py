@@ -80,6 +80,7 @@ async def main():
             left_speed = node.v.motor.left.speed
             right_speed = node.v.motor.right.speed
             proximity = list(node.v.prox.horizontal)
+            ground = list(node.v.prox.ground.delta)    # floor under the robot: kidnapping detection
 
             # Get the latest camera measurement.
             camera_pose = vision.get_robot_pose()
@@ -96,9 +97,13 @@ async def main():
 
             # Update FSM using the filtered pose.
             # LOCAL navigation overrides GLOBAL motion control.
-            # The tracker event ("reset" = the robot was moved, path replanned) is passed by
-            # position: the argument is tracker_event on main and localization_event on fsm.
-            cmd = fsm.step(pose, proximity, dt, tracker.last_event)
+            cmd = fsm.step(
+                pose=pose,
+                proximity=proximity,
+                dt=dt,
+                localization_event=tracker.last_event,
+                ground=ground,
+            )
 
             # Apply motor commands.
             if ENABLE_MOTORS:

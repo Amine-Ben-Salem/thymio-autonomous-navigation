@@ -23,7 +23,7 @@ def simulate_global_navigation(image_path, algo="A*"):
         for a in np.linspace(0, 1, 10)
     ] + [np.array(path[-1])]
 
-    nav = GlobalNavigation(path)
+    nav = GlobalNavigator(path)
     targets = [nav.get_target(p) for p in positions]
     targets = [t if t is not None else G for t in targets]
 

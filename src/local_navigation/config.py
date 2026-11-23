@@ -63,5 +63,26 @@ class LocalNavConfig:
     side_memory_mm: float = 200.0    # re-entering within this distance of the last exit keeps the side
     side_memory_s: float = 4.0       # same, in time, when there is no pose
 
+    # --- Kidnapping: the robot is picked up (ground sensors) --------------------------------------
+    # prox.ground.delta (2 values, left and right): light reflected by the surface under the robot,
+    # 0..1023 (course tutorial). High on the floor, about 0 in the air.
+    #
+    # TODO (next robot session): ground_threshold = 50 is an ESTIMATE, not measured. To measure it:
+    #   1. Thymio Suite open (Aseba Studio closed or robot unlocked), robot plugged in, on the arena.
+    #   2. notebooks/local_navigation_test.ipynb: run sections 0, 2, 3, then section 5b. The robot does
+    #      not move. During the 30 s:
+    #        a. leave it on the white paper                      -> must print "on the floor"
+    #        b. put it on a black obstacle, then on a marker     -> must STILL print "on the floor"
+    #        c. lift it (a few cm)                               -> "KIDNAPPED" within 0.2 s
+    #        d. put it back down                                 -> "kidnapping finished" after 1 s
+    #   3. At the end it prints "lowest reading on the floor" (L) and "highest reading in the air" (H).
+    #      Pick a value between the two, closer to H: e.g. H + (L - H) / 3. If b. printed "KIDNAPPED",
+    #      the threshold is too high: lower it below the readings printed on black.
+    #   4. Write the value below, rerun section 5b to check a. to d., and note L and H here for the report.
+    ground_threshold: float = 50.0   # both sensors below this = no floor under the robot
+    lifted_time: float = 0.2         # s without floor before kidnapping_detected (ignores a bump)
+    on_floor_time: float = 1.0       # s back on the floor before kidnapping_finished: the robot is put
+                                     # down and still, and the camera and the filter relocalise it
+
     default_dt: float = 0.1          # s, used when step() gets no dt and cannot measure it
     # (prox.horizontal is updated at 10 Hz, so a 0.1 s control period uses every new reading)

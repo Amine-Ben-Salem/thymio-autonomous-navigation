@@ -35,6 +35,7 @@ from pathlib import Path
 from .local_navigator import LocalNavigator
 from .simulation import goto_command
 from src.robot import (connect, disconnect, set_motors, LED_GO, LED_AVOID, LED_DONE, LED_OFF)
+from src.robot.connection import load_driver  # noqa: F401  (used by notebooks/local_navigation_test.ipynb)
 
 ROOT = Path(__file__).resolve().parents[2]
 DT = 0.1             # s, control period. prox.horizontal is updated at 10 Hz ("prox" event), no use going faster
