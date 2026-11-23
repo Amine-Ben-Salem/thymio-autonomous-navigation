@@ -258,3 +258,14 @@ def test_ipad_map_grey_obstacles(ipad):
         assert _vertex_error(found, true) < 1.5
     config.MAX_OBSTACLE_RATIO = 0.35       # the A3-arena value reproduces the failure
     assert len(vision_on(img).build_map().obstacles) < len(IPAD_OBS)
+
+
+def test_printed_marker_sizes():
+    """The sheet was printed at PRINT_SCALE: the vision must use the printed sizes, the PDF the drawn ones."""
+    k = config.PRINT_SCALE
+    assert np.isclose(config.CORNER_SIZE_MM, k * config.CORNER_SIZE_DRAWN_MM)
+    assert np.isclose(config.ROBOT_SIZE_MM, k * config.ROBOT_SIZE_DRAWN_MM)
+    assert np.isclose(config.GOAL_SIZE_MM, k * config.GOAL_SIZE_DRAWN_MM)
+    assert np.isclose(config.PAPER_MARGIN_MM, k * config.PAPER_MARGIN_DRAWN_MM)
+    assert np.isclose(config.ARENA_W_MM, 3 * 420.0 - 2 * config.PAPER_MARGIN_MM)
+    assert np.isclose(config.ARENA_H_MM, 2 * 297.0 - 2 * config.PAPER_MARGIN_MM)
