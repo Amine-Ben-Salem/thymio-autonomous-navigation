@@ -23,9 +23,9 @@ def default_arena():
     yield
     config.use_default()
 
-OBSTACLES = [np.array([[300, 200], [500, 200], [520, 400], [320, 380]], float),
-             np.array([[700, 330], [850, 290], [890, 470], [740, 500]], float),
-             np.array([[950, 130], [1050, 100], [1080, 280]], float)]
+OBSTACLES = [np.array([[200, 200], [380, 200], [400, 380], [220, 360]], float),
+             np.array([[500, 450], [650, 410], [690, 590], [540, 620]], float),
+             np.array([[600, 120], [700, 90], [730, 270]], float)]
 
 
 def vision_on(img):
@@ -38,10 +38,10 @@ def ang_err(a, b):
     return abs(wrap_angle(a - b))
 
 
-@pytest.mark.parametrize("pose", [(850, 220, 0.52), (150, 480, -2.9), (600, 290, np.pi / 2),
-                                  (1150, 400, -1.2), (300, 520, 3.1)])
+@pytest.mark.parametrize("pose", [(650, 330, 0.52), (120, 700, -2.9), (436, 410, np.pi / 2),
+                                  (800, 560, -1.2), (300, 650, 3.1)])
 def test_robot_pose_accuracy(pose):
-    v = vision_on(synthetic.render(robot=pose, goal=(1100, 500), obstacles=OBSTACLES))
+    v = vision_on(synthetic.render(robot=pose, goal=(760, 760), obstacles=OBSTACLES))
     p = v.get_robot_pose()
     assert p is not None, v.status["reason"]
     assert np.hypot(p[0] - pose[0], p[1] - pose[1]) < 3.0
@@ -51,7 +51,7 @@ def test_robot_pose_accuracy(pose):
 
 def test_height_correction_matters(monkeypatch):
     """Without the parallax correction a robot 0.45 m from the nadir is off by ~2 cm."""
-    pose = (1060, 180, 0.0)  # ~450 mm from the nadir -> 450*50/1000 ~ 23 mm
+    pose = (800, 150, 0.0)  # ~450 mm from the nadir (436, 410) -> 450*60/1300 ~ 21 mm
     img = synthetic.render(robot=pose)
     good = vision_on(img).get_robot_pose()
     monkeypatch.setattr(config, "ROBOT_MARKER_HEIGHT_MM", 0.0)
@@ -62,17 +62,17 @@ def test_height_correction_matters(monkeypatch):
 
 
 def test_goal():
-    v = vision_on(synthetic.render(robot=(300, 300, 0), goal=(1000, 480)))
+    v = vision_on(synthetic.render(robot=(300, 300, 0), goal=(700, 700)))
     g = v.get_goal()
-    assert np.hypot(g[0] - 1000, g[1] - 480) < 3.0
+    assert np.hypot(g[0] - 700, g[1] - 700) < 3.0
 
 
 def test_goal_kept_when_hidden():
-    src = StaticSource(synthetic.render(goal=(1000, 480)))
+    src = StaticSource(synthetic.render(goal=(700, 700)))
     v = Vision(src)
     v.setup(timeout=0.5)
     assert v.get_goal() is not None
-    src.set(synthetic.render(robot=(1000, 480, 0)))  # robot now on top of the goal marker
+    src.set(synthetic.render(robot=(700, 700, 0)))  # robot now on top of the goal marker
     assert v.get_goal() is not None
 
 
@@ -111,23 +111,23 @@ def test_capture_time_follows_the_analysed_frame():
 
 def test_handheld_camera_moves():
     """The mapping is recomputed every frame, so moving the camera does not move the pose."""
-    pose = (700, 300, 1.0)
-    src = StaticSource(synthetic.render(robot=pose, camera_centre=(620, 287, 1000)))
+    pose = (600, 300, 1.0)
+    src = StaticSource(synthetic.render(robot=pose))
     v = Vision(src)
     v.setup(timeout=0.5)
     v.get_robot_pose()
-    src.set(synthetic.render(robot=pose, camera_centre=(600, 300, 1030), yaw_deg=-2, tilt_deg=-1))
+    src.set(synthetic.render(robot=pose, camera_centre=(420, 425, 1330), yaw_deg=-2, tilt_deg=-1))
     p = v.get_robot_pose()
     assert np.hypot(p[0] - pose[0], p[1] - pose[1]) < 3.0
 
 
 def test_moved_camera_with_hidden_corner_gives_none():
     """Camera moved so that marker 0 leaves the image: the old mapping must not be reused."""
-    src = StaticSource(synthetic.render(robot=(700, 300, 1.0)))
+    src = StaticSource(synthetic.render(robot=(600, 400, 1.0)))
     v = Vision(src)
     v.setup(timeout=0.5)
     v.get_robot_pose()
-    src.set(synthetic.render(robot=(700, 300, 1.0), camera_centre=(720, 330, 980), yaw_deg=-4, tilt_deg=-2))
+    src.set(synthetic.render(robot=(600, 400, 1.0), camera_centre=(470, 560, 1250), yaw_deg=-4, tilt_deg=-2))
     assert v.get_robot_pose() is None
     assert v.status["reason"] == "camera moved and a corner marker is hidden"
 
@@ -149,7 +149,7 @@ def test_corner_markers_define_the_arena_by_their_outer_corner():
 @pytest.mark.parametrize("turns", [(0, 0, 0, 0), (3, 2, 1, 0), (1, 3, 0, 2)])
 def test_corner_markers_any_rotation(turns):
     """The corner markers can be laid in any rotation: the pose does not change."""
-    pose = (850, 220, 0.52)
+    pose = (650, 330, 0.52)
     p = vision_on(synthetic.render(robot=pose, corner_turns=turns)).get_robot_pose()
     assert p is not None
     assert np.hypot(p[0] - pose[0], p[1] - pose[1]) < 3.0
@@ -162,8 +162,8 @@ def _vertex_error(found, true):
 
 
 @pytest.mark.parametrize("light", [dict(), dict(light_gradient=0.4),
-                                   dict(shadow=(900, 300, 200), light_gradient=0.2),
-                                   dict(shadow=(700, 300, 180), light_gradient=0.3)])  # shadow touching an obstacle
+                                   dict(shadow=(600, 250, 200), light_gradient=0.2),
+                                   dict(shadow=(1050, 300, 180), light_gradient=0.3)])  # shadow over an obstacle
 def test_map(light):
     v = vision_on(synthetic.render(obstacles=OBSTACLES, **light))
     m = v.build_map()
@@ -267,5 +267,5 @@ def test_printed_marker_sizes():
     assert np.isclose(config.ROBOT_SIZE_MM, k * config.ROBOT_SIZE_DRAWN_MM)
     assert np.isclose(config.GOAL_SIZE_MM, k * config.GOAL_SIZE_DRAWN_MM)
     assert np.isclose(config.PAPER_MARGIN_MM, k * config.PAPER_MARGIN_DRAWN_MM)
-    assert np.isclose(config.ARENA_W_MM, 3 * 420.0 - 2 * config.PAPER_MARGIN_MM)
-    assert np.isclose(config.ARENA_H_MM, 2 * 297.0 - 2 * config.PAPER_MARGIN_MM)
+    assert np.isclose(config.ARENA_W_MM, 3 * 297.0 - 2 * config.PAPER_MARGIN_MM)   # 6 A3 portrait, 3 x 2
+    assert np.isclose(config.ARENA_H_MM, 2 * 420.0 - 2 * config.PAPER_MARGIN_MM)

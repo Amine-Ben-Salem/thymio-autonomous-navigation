@@ -11,7 +11,9 @@ Conventions shared with the rest of the project:
 import numpy as np
 
 # --------------------------------------------------------------------------- arena
-# 6 A3 sheets (420 x 297 mm), landscape, taped in 2 rows x 3 columns: paper 1260 x 594 mm.
+# 6 A3 sheets (297 x 420 mm), PORTRAIT, taped in 3 columns x 2 rows: paper 891 x 840 mm,
+# nearly square (x along the 3 sheets, i.e. from marker 0 to marker 1). Before (until
+# 23 Nov): landscape, 3 x 2, paper 1260 x 594 mm.
 # The arena is the rectangle between the OUTER corners of the 4 corner markers. These
 # sit PAPER_MARGIN_MM in from the paper corners: ArUco needs a white border all round
 # the black square, so a marker must not touch the table. Once the sheets are taped,
@@ -28,8 +30,10 @@ ROBOT_SIZE_DRAWN_MM = 50.0   # a bit larger: the heading comes from this marker 
 GOAL_SIZE_DRAWN_MM = 40.0
 
 PAPER_MARGIN_MM = PRINT_SCALE * PAPER_MARGIN_DRAWN_MM   # 9.6 mm
-ARENA_W_MM = 3 * 420.0 - 2 * PAPER_MARGIN_MM   # 1240.8 mm, long edge  -> x
-ARENA_H_MM = 2 * 297.0 - 2 * PAPER_MARGIN_MM   # 574.8 mm,  short edge -> y
+SHEETS_X, SHEETS_Y = 3, 2                      # sheets along x and along y
+SHEET_X_MM, SHEET_Y_MM = 297.0, 420.0          # one A3 sheet, portrait: short edge along x
+ARENA_W_MM = SHEETS_X * SHEET_X_MM - 2 * PAPER_MARGIN_MM   # 871.8 mm -> x
+ARENA_H_MM = SHEETS_Y * SHEET_Y_MM - 2 * PAPER_MARGIN_MM   # 820.8 mm -> y
 # Full A0-sized arena with the same markers (config.use_a0()): outer-corner distances.
 A0_W_MM, A0_H_MM = 1189.0, 841.0
 
@@ -71,8 +75,12 @@ MARKER_TO_AXLE_MM = np.array([0.0, 0.0])
 CAMERA_INDEX = 1          # AUKEY USB webcam (the laptop's own camera is 0); list them with webcam_check.py --list
 FRAME_W, FRAME_H = 1920, 1080
 # Horizontal field of view, used only to estimate the camera position for the
-# height (parallax) correction. iPhone 15 main camera ~ 26 mm equiv. -> ~69 deg.
-HFOV_DEG = 69.0
+# height (parallax) correction. AUKEY Stream Series PC-W1 (box: 1920x1080 30 fps MJPEG,
+# fixed focus 0.5-3 m, field of view >= 75 deg). Webcam FOVs are given on the diagonal:
+# tan(h/2) = tan(75/2) * 16 / sqrt(16^2 + 9^2)  ->  h = 67.5 deg horizontal, 41.2 deg
+# vertical. Measure it on the set-up (webcam_check.py --fov HEIGHT_MM) and update.
+# With 41 deg vertical, the 840 mm paper depth needs the camera >= 1.15 m high: ~1.3 m.
+HFOV_DEG = 67.5
 
 # --------------------------------------------------------------------------- pose checks
 # A detection is rejected (pose = None) if the marker, once mapped to mm,

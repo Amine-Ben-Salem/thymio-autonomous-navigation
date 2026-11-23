@@ -89,7 +89,7 @@ def main():
     spots = {0: (55, 238), 1: (155, 238), 2: (155, 162), 3: (55, 162)}
     with PdfPages(out, metadata={"Title": "G17 ArUco markers (DICT_4X4_50)"}) as pdf:
         fig, ax = new_page()
-        ax.text(PAGE_W / 2, 286, "G17 ArUco markers (DICT_4X4_50)  -  arena = 6 A3 sheets, landscape, 2 x 3",
+        ax.text(PAGE_W / 2, 286, "G17 ArUco markers (DICT_4X4_50)  -  arena = 6 A3 sheets",
                 ha="center", va="baseline", fontsize=11, fontweight="bold")
         ax.text(PAGE_W / 2, 280, f"Corners: cut EXACTLY on the solid line ({s + 2 * m:.0f} mm square), then put "
                 f"any corner of the piece on the matching corner of the paper,", ha="center", va="baseline", fontsize=7)
