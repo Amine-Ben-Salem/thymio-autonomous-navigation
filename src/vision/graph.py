@@ -18,7 +18,7 @@ not inflated) into exactly that:
    step of a degrees per tangent, the corner points sit at r / cos(a/2) from the
    original corner, i.e. at most 3.5 % further than needed for a = 30 deg.
 2. Nodes: start, goal, and every corner of the grown obstacles that lies on the
-   sheet and not inside another grown obstacle.
+   arena and not inside another grown obstacle.
 3. Edges: every pair of nodes whose straight segment does not enter the
    interior of any grown obstacle (sliding along an edge or touching a corner is
    allowed). Among polygonal obstacles a shortest path only bends at obstacle
@@ -166,7 +166,7 @@ def visibility_graph(world_map, start, goal, grown=None):
         for v in g:
             v = (float(v[0]), float(v[1]))
             if not (0.0 <= v[0] <= world_map.width_mm and 0.0 <= v[1] <= world_map.height_mm):
-                continue  # off the sheet
+                continue  # off the arena
             if any(strictly_inside(v, h) for j, h in enumerate(grown) if j != i):
                 continue  # inside another grown obstacle
             nodes.append(v)

@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from . import config
-from .geometry import approx_intrinsics
+from .geometry import approx_intrinsics, corner_marker_world
 from .markers import marker_image
 
 TEX_PX_PER_MM = 2.0      # floor texture resolution (raise it for the small iPad arena)
@@ -55,21 +55,26 @@ def _paste_marker(tex, marker_id, centre_mm, size_mm, angle_rad=0.0):
     tex[mask] = warped[mask][:, None]
 
 
-def floor_texture(obstacles, obstacle_level=25):
+def floor_texture(obstacles, obstacle_level=25, corner_turns=(0, 1, 2, 3)):
     """obstacle_level: grey level of the obstacles (25 = black cardboard; a filmed
-    screen looks more like 90-100 against a paper level of 235)."""
+    screen looks more like 90-100 against a paper level of 235).
+    corner_turns: rotation of each corner marker (IDs 0-3), in quarter turns."""
     s, m = TEX_PX_PER_MM, TABLE_MARGIN_MM
     W = int((config.ARENA_W_MM + 2 * m) * s)
     H = int((config.ARENA_H_MM + 2 * m) * s)
     tex = np.full((H, W, 3), 110, np.uint8)  # grey table
-    p0 = (int(m * s), int(m * s))
-    p1 = (int((config.ARENA_W_MM + m) * s), int((config.ARENA_H_MM + m) * s))
+    pm = config.PAPER_MARGIN_MM  # the paper goes a little beyond the arena (outer marker corners)
+    p0 = (int((m - pm) * s), int((m - pm) * s))
+    p1 = (int((config.ARENA_W_MM + m + pm) * s), int((config.ARENA_H_MM + m + pm) * s))
     cv2.rectangle(tex, p0, p1, (235, 235, 235), -1)  # white paper
     for poly in obstacles:
         px = np.c_[(poly[:, 0] + m) * s, (config.ARENA_H_MM + m - poly[:, 1]) * s]
         cv2.fillPoly(tex, [np.round(px).astype(np.int32)], (obstacle_level,) * 3)
-    for mid, c in config.CORNER_IDS.items():
-        _paste_marker(tex, mid, c, config.CORNER_SIZE_MM)
+    for mid in config.CORNER_IDS:
+        # outer corner on the arena corner; by default each marker is turned differently,
+        # as the detection must not depend on how the corner markers are laid
+        _paste_marker(tex, mid, corner_marker_world(mid).mean(axis=0), config.CORNER_SIZE_MM,
+                      corner_turns[mid] * np.pi / 2)
     return tex
 
 
@@ -93,9 +98,9 @@ def _plate_to_world(x, y, theta, P_px):
                      [0, 0, 1]])
 
 
-def render(robot=None, goal=None, obstacles=(), camera_centre=(595, 420, 1500), yaw_deg=3.0,
+def render(robot=None, goal=None, obstacles=(), camera_centre=(620, 287, 1000), yaw_deg=3.0,
            tilt_deg=2.0, size=(config.FRAME_W, config.FRAME_H), light_gradient=0.0, shadow=None,
-           hide_robot_fraction=0.0, obstacle_level=25):
+           hide_robot_fraction=0.0, obstacle_level=25, corner_turns=(0, 1, 2, 3)):
     """Return a BGR image. robot = (x, y, theta) of the marker centre; goal = (x, y)."""
     rng = np.random.default_rng(0)
     robot_height = config.ROBOT_MARKER_HEIGHT_MM
@@ -103,7 +108,7 @@ def render(robot=None, goal=None, obstacles=(), camera_centre=(595, 420, 1500), 
     K = approx_intrinsics(w, h)
     R, t = camera_extrinsics(camera_centre, yaw_deg, tilt_deg)
 
-    tex = floor_texture([np.asarray(p, float) for p in obstacles], obstacle_level)
+    tex = floor_texture([np.asarray(p, float) for p in obstacles], obstacle_level, corner_turns)
     if goal is not None:
         _paste_marker(tex, config.GOAL_ID, goal, config.GOAL_SIZE_MM)
     Hf = plane_homography(K, R, t, 0.0) @ _tex_to_world()

@@ -1,9 +1,13 @@
 """Pixel -> world (mm) geometry.
 
-1. Floor homography. The 4 corner markers have known world positions (their
-   centres are the corners of the sheet), so the homography H that maps image
-   points to floor points (z = 0) is fixed by these 4 correspondences. H is
-   only valid for points ON the paper plane.
+1. Floor homography. The OUTER corner of each corner marker's black square is
+   a corner of the arena, and the square lies inside the arena, so all 16
+   corners of the 4 corner markers have known world positions
+   (corner_marker_world). The homography H that maps image points to floor
+   points (z = 0) is the least-squares fit to these 16 correspondences (4 are
+   enough; 16 average out the corner noise). H is only valid for points ON the
+   paper plane. The outer corner of a detected marker is the one farthest from
+   the arena centre, so the corner markers can be laid in any rotation.
 
 2. Height (parallax) correction. The robot marker sits h ~ 5 cm above the
    paper. Its image point lies on the ray from the camera centre C through the
@@ -11,13 +15,13 @@
    the point of that ray at height h:
           P_h = P0 + (h / C_z) * (C - P0)
    i.e. the floor point pulled towards the camera nadir by a factor h / C_z.
-   Without it, with C_z ~ 1.5 m and a robot 0.6 m from the nadir, the pose is
-   off by 600 * 50 / 1500 = 20 mm.
+   Without it, with C_z ~ 1 m and a robot 0.4 m from the nadir, the pose is
+   off by 400 * 50 / 1000 = 20 mm.
 
 3. Camera centre C. From H and an approximate intrinsic matrix K (focal length
    from the field of view), H ~ K [r1 r2 t], so K^-1 H gives r1, r2, t up to a
    scale, and C = -R^T t. An error dC only moves P_h by (h / C_z) dC, e.g.
-   50 / 1500 * 100 mm = 3 mm, so a rough K is enough.
+   50 / 1000 * 100 mm = 5 mm, so a rough K is enough.
 """
 
 import cv2
@@ -38,6 +42,18 @@ def signed_area(poly):
     return 0.5 * np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)
 
 
+def corner_marker_world(marker_id):
+    """(4, 2) world corners (mm) of a corner marker's black square, starting with its
+    OUTER corner (= the arena corner) and going round clockwise seen from above, the
+    same way as the corners returned by the detector (TL, TR, BR, BL as printed)."""
+    cx, cy = config.CORNER_IDS[marker_id]
+    s = config.CORNER_SIZE_MM
+    sx = 1.0 if cx < config.ARENA_W_MM / 2 else -1.0  # towards the inside of the arena
+    sy = 1.0 if cy < config.ARENA_H_MM / 2 else -1.0
+    sq = np.array([[cx, cy], [cx + sx * s, cy], [cx + sx * s, cy + sy * s], [cx, cy + sy * s]])
+    return sq if signed_area(sq) < 0 else sq[[0, 3, 2, 1]]
+
+
 def approx_intrinsics(width, height):
     f = (width / 2.0) / np.tan(np.radians(config.HFOV_DEG) / 2.0)
     return np.array([[f, 0.0, width / 2.0], [0.0, f, height / 2.0], [0.0, 0.0, 1.0]])
@@ -54,11 +70,18 @@ class ArenaFrame:
     @classmethod
     def from_detections(cls, detections, image_size):
         """Build from detected markers; None unless all 4 corner markers are seen."""
-        if not all(i in detections for i in config.CORNER_IDS):
+        ids = list(config.CORNER_IDS)
+        if not all(i in detections for i in ids):
             return None
-        src = np.array([detections[i].mean(axis=0) for i in config.CORNER_IDS])
-        dst = np.array([config.CORNER_IDS[i] for i in config.CORNER_IDS])
-        H, _ = cv2.findHomography(src, dst)  # 4 points -> exact solution, no RANSAC needed
+        centre = np.mean([detections[i].mean(axis=0) for i in ids], axis=0)  # arena centre, in the image
+        src, dst = [], []
+        for i in ids:
+            c = detections[i]
+            outer = int(np.argmax(np.linalg.norm(c - centre, axis=1)))  # farthest corner = arena corner
+            src.append(np.roll(c, -outer, axis=0))                     # outer corner first, same order
+            dst.append(corner_marker_world(i))
+        # 16 points, all trusted -> plain least squares (method 0), no RANSAC needed
+        H, _ = cv2.findHomography(np.vstack(src), np.vstack(dst))
         if H is None:
             return None
         return cls(H, image_size)
