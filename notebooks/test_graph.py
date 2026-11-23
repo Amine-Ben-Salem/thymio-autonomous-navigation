@@ -110,8 +110,9 @@ def test_path_goes_around_with_clearance():
 
 
 def test_gap_too_narrow_is_not_used():
-    """Two boxes 60 mm apart: the robot needs 2 x 95 mm, so the path goes around both."""
-    left = np.array([[500.0, 100.0], [600.0, 100.0], [600.0, 700.0], [500.0, 700.0]])
+    """Two boxes 60 mm apart: the robot needs 2 x 80 mm, so the path goes around both. (The boxes leave room
+    to go around them inside the arena: the path keeps half the robot width from its edges.)"""
+    left = np.array([[500.0, 200.0], [600.0, 200.0], [600.0, 600.0], [500.0, 600.0]])
     right = left + [160.0, 0.0]
     m = Map(1189, 841, [left, right])
     segments, S, G = visibility_graph(m, (300, 400), (950, 400))

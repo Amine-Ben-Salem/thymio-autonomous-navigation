@@ -87,6 +87,11 @@ def grow_polygon(poly, r):
     return convex_hull(pts)
 
 
+def edge_clearance():
+    """Distance the path keeps from the arena edges (wheel-axle midpoint): half-width + EDGE_MARGIN_MM."""
+    return config.ROBOT_RADIUS_MM + config.EDGE_MARGIN_MM
+
+
 def grow_obstacles(world_map):
     """All obstacles of the map grown by the clearance: robot radius + safety margin."""
     r = config.ROBOT_RADIUS_MM + config.SAFETY_MARGIN_MM
@@ -177,12 +182,15 @@ def visibility_graph(world_map, start, goal, grown=None):
         if ignore[p]:
             warnings.warn(f"{name} {p} is closer than the clearance to obstacle(s) {sorted(ignore[p])}")
 
+    # Waypoints at least edge_clearance() in from the arena edges. The allowed area is a rectangle, so a
+    # segment between two waypoints stays in it too: the robot never drives over the edge between them.
+    e = edge_clearance()
     nodes = [S, G]
     for i, g in enumerate(grown):
         for v in g:
             v = (float(v[0]), float(v[1]))
-            if not (0.0 <= v[0] <= world_map.width_mm and 0.0 <= v[1] <= world_map.height_mm):
-                continue  # off the arena
+            if not (e <= v[0] <= world_map.width_mm - e and e <= v[1] <= world_map.height_mm - e):
+                continue  # off the arena, or too close to its edge
             if any(strictly_inside(v, h) for j, h in enumerate(grown) if j != i):
                 continue  # inside another grown obstacle
             nodes.append(v)

@@ -74,6 +74,11 @@ MARKER_TO_AXLE_MM = np.array([0.0, 0.0])
 # --------------------------------------------------------------------------- camera
 CAMERA_INDEX = 1          # AUKEY USB webcam (the laptop's own camera is 0); list them with webcam_check.py --list
 FRAME_W, FRAME_H = 1920, 1080
+# Back-end and format used to open the camera (src/vision/camera.py): "auto" (MSMF on Windows,
+# AVFoundation on a Mac), "msmf", "dshow" or "any". MJPG: most USB webcams give 1080p at 30 fps only
+# in MJPG. `python notebooks/webcam_check.py --camera N` measures each combination (opening time, fps).
+CAMERA_BACKEND = "auto"
+CAMERA_MJPG = True
 # Horizontal field of view, used only to estimate the camera position for the
 # height (parallax) correction. AUKEY Stream Series PC-W1 (box: 1920x1080 30 fps MJPEG,
 # fixed focus 0.5-3 m, field of view >= 75 deg). Webcam FOVs are given on the diagonal:
@@ -120,6 +125,12 @@ MARKER_MASK_MARGIN_MM = 12.0  # band erased around the corner markers (also hide
 # Before (largest radius): 80 + 15 = 95 mm, i.e. 190 mm needed between two obstacles.
 ROBOT_RADIUS_MM = 55.0
 SAFETY_MARGIN_MM = 25.0
+# Arena edges: the path keeps the wheel-axle midpoint ROBOT_RADIUS_MM + EDGE_MARGIN_MM = 55 mm in from
+# the edges, so the robot may run along the edge but not drive over it. Before (23 Nov, on the robot), only
+# the waypoints had to be inside the arena: next to an obstacle close to the edge, the path ran along
+# the edge and half of the robot was off the arena. No extra margin: an edge is not a collision, and a
+# margin of 10 mm took too much room on the small arena.
+EDGE_MARGIN_MM = 0.0
 ARC_STEP_DEG = 30.0           # grown corners: one tangent edge per 30 deg of arc
 
 

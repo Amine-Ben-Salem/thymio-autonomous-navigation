@@ -41,15 +41,17 @@ import sys
 import threading
 import time
 
-import cv2
-import numpy as np
+os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")   # as src/vision/camera.py
+
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 W, H = 1920, 1080
 
 if platform.system() == "Windows":
-    BACKENDS = [("default (as camera.py)", cv2.CAP_ANY), ("MSMF", cv2.CAP_MSMF), ("DSHOW", cv2.CAP_DSHOW)]
+    BACKENDS = [("MSMF (default)", cv2.CAP_MSMF), ("DSHOW", cv2.CAP_DSHOW)]
 elif platform.system() == "Darwin":
     BACKENDS = [("default (as camera.py)", cv2.CAP_AVFOUNDATION)]
 else:
@@ -92,13 +94,15 @@ def measure_fps(cap, seconds=3.0, warmup=1.0, clock=time.monotonic):
 
 
 def check_modes(index):
+    from src.vision.camera import open_capture     # same opening as the vision (size given at the opening)
     print(f"Camera {index}, asking for {W}x{H}. Each mode takes a few seconds.\n")
-    print(f"{'back-end':24s} {'format asked':12s} {'got':>10s} {'format':>7s} {'FPS':>6s} {'gap median':>11s} {'gap max':>8s}")
+    print(f"{'back-end':24s} {'format asked':12s} {'open':>6s} {'got':>10s} {'format':>7s} {'FPS':>6s} "
+          f"{'gap median':>11s} {'gap max':>8s}")
     results = []
     for name, backend in BACKENDS:
         for mjpg in (False, True):
-            cap = open_camera(index, backend, mjpg)
-            if cap is None:
+            cap, t_open = open_capture(index, W, H, backend, mjpg)
+            if not cap.isOpened():
                 print(f"{name:24s} {'MJPG' if mjpg else 'default':12s} cannot open")
                 continue
             try:
@@ -110,22 +114,21 @@ def check_modes(index):
                 print(f"{name:24s} {'MJPG' if mjpg else 'default':12s} no image")
                 continue
             w, h, fps, gap_med, gap_max = r
-            results.append((name, mjpg, w, h, fps))
-            print(f"{name:24s} {'MJPG' if mjpg else 'default':12s} {w:>4d}x{h:<5d} {fmt:>7s} {fps:6.1f} "
-                  f"{1000 * gap_med:9.0f} ms {1000 * gap_max:6.0f} ms")
+            results.append((name, mjpg, w, h, fps, t_open))
+            print(f"{name:24s} {'MJPG' if mjpg else 'default':12s} {t_open:5.1f}s {w:>4d}x{h:<5d} {fmt:>7s} "
+                  f"{fps:6.1f} {1000 * gap_med:9.0f} ms {1000 * gap_max:6.0f} ms")
     full = [r for r in results if (r[2], r[3]) == (W, H)]
     print()
     if not full:
         print(f"No mode gives {W}x{H}. Tell Alexandre the resolution above (config.FRAME_W, FRAME_H).")
         return
-    best = max(full, key=lambda r: r[4])
-    current = next((r for r in results if r[0].startswith("default") and not r[1]), None)
-    print(f"Best: {best[0]}, {'MJPG' if best[1] else 'default format'}, {best[4]:.0f} FPS at {W}x{H}.")
-    if current is not None and (current[2], current[3]) == (W, H) and current[4] >= 0.9 * best[4]:
-        print("src/vision/camera.py already gets this: nothing to change.")
-    else:
-        print("src/vision/camera.py (default back-end, default format) does worse: send this table to Alexandre,"
-              " camera.py should ask for this back-end/format.")
+    top_fps = max(r[4] for r in full)
+    good = [r for r in full if r[4] >= 0.9 * top_fps]
+    best = min(good, key=lambda r: r[5])             # full size, near the best fps: the fastest to open
+    key = {"default": "auto", "MSMF": "msmf", "DSHOW": "dshow", "V4L2": "v4l2"}.get(best[0].split()[0], "auto")
+    print(f"Best: {best[0]}, {'MJPG' if best[1] else 'default format'}, {best[4]:.0f} FPS at {W}x{H}, "
+          f"opens in {best[5]:.1f} s.")
+    print(f'In src/vision/config.py: CAMERA_BACKEND = "{key}", CAMERA_MJPG = {best[1]}')
 
 
 # ----------------------------------------------------------------------------- 2. delay
@@ -356,7 +359,7 @@ def main():
     ap.add_argument("--list", action="store_true", help="list the cameras and exit")
     ap.add_argument("--camera", type=int, default=config.CAMERA_INDEX, help="default: CAMERA_INDEX of config.py")
     ap.add_argument("--latency", action="store_true", help="delay test (webcam pointed at this screen)")
-    ap.add_argument("--backend", choices=[b[0].split()[0] for b in BACKENDS], default="default",
+    ap.add_argument("--backend", choices=[b[0].split()[0] for b in BACKENDS], default=BACKENDS[0][0].split()[0],
                     help="back-end for --latency (default: as camera.py)")
     ap.add_argument("--mjpg", action="store_true", help="ask for MJPG in --latency")
     ap.add_argument("--noise", action="store_true", help="pose noise (arena of config.py, --arena or --ipad)")

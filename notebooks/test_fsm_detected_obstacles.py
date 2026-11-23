@@ -201,3 +201,28 @@ def test_logged_run_replays_to_the_same_obstacles(tmp_path):
     assert len(again.detected_obstacles) == len(fsm.detected_obstacles)
     for a, b in zip(again.detected_obstacles, fsm.detected_obstacles):
         assert np.allclose(a, b)
+
+
+# ------------------------------------------------------------------ arena edges in the global path
+def test_path_does_not_run_along_the_edge():
+    """Seen on the robot (23 Nov): an obstacle close to the edge, the path went between them and half of the
+    robot was off the arena. The path now keeps half the width + EDGE_MARGIN_MM from the edges."""
+    from src.vision.graph import edge_clearance
+    near_edge = box(500, 190, 160, 160)                 # 110 mm from the bottom edge: grown, 30 mm short of it
+    m = Map(*ARENA, [near_edge])
+    fsm = RobotFSM(m, (900, 120))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fsm.step((100, 120, 0.0), [0] * 7, 0.1)
+    path = np.array(fsm.global_nav.path)
+    e = edge_clearance()
+    assert e == pytest.approx(55.0)                     # half the width: it may run along the edge
+    inner = path[1:-1]
+    assert np.all(inner[:, 1] >= e) and np.all(inner[:, 1] <= ARENA[1] - e)
+    assert inner[:, 1].max() > 270                      # it goes around above the obstacle, not below
+
+
+def test_robot_body_stays_in_the_arena_along_the_path():
+    state, _, poses, _ = drive([box(500, 190, 160, 160)], [], (100, 120, 0.0), (900, 120))
+    assert state == State.GOAL
+    assert poses[:, 1].min() > 55 - 10                  # half-width 55 mm: body at most ~1 cm off the edge

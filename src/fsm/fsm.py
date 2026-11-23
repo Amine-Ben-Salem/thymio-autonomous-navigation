@@ -216,6 +216,14 @@ class RobotFSM:
         self.world_map = Map(base.width_mm, base.height_mm, list(base.obstacles) + self.detected_obstacles)
         self.grown_obstacles = grow_obstacles(self.world_map)
 
+    def add_known_points(self, points):
+        """Points of obstacles detected before (e.g. in the previous trials of main.py): their obstacles are
+        on the map from the start."""
+        points = np.asarray(points, dtype=float).reshape(-1, 2)
+        if self.remember_obstacles and len(points):
+            self.detected_points = np.vstack([self.detected_points, points])
+            self._set_detected(obstacles_from_points(self.detected_points))
+
     def _remember_seen_obstacles(self):
         """Add the points of the avoidance that just ended to those already kept, and rebuild the detected
         obstacles from all of them: points of an obstacle already known complete it (one polygon), points
