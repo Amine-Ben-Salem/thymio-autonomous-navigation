@@ -78,9 +78,10 @@ FRAME_W, FRAME_H = 1920, 1080
 # height (parallax) correction. AUKEY Stream Series PC-W1 (box: 1920x1080 30 fps MJPEG,
 # fixed focus 0.5-3 m, field of view >= 75 deg). Webcam FOVs are given on the diagonal:
 # tan(h/2) = tan(75/2) * 16 / sqrt(16^2 + 9^2)  ->  h = 67.5 deg horizontal, 41.2 deg
-# vertical. Measure it on the set-up (webcam_check.py --fov HEIGHT_MM) and update.
-# With 41 deg vertical, the 840 mm paper depth needs the camera >= 1.15 m high: ~1.3 m.
-HFOV_DEG = 67.5
+# vertical. Measured on the set-up (23 Nov, webcam_check.py --fov 1120): camera 1120 mm above
+# the paper (tape), estimated 1099 mm with 67.5 deg -> 66.5 deg, close to the box value.
+# With ~41 deg vertical, the 840 mm paper depth needs the camera >= 1.15 m high: ~1.3 m.
+HFOV_DEG = 66.5
 
 # --------------------------------------------------------------------------- pose checks
 # A detection is rejected (pose = None) if the marker, once mapped to mm,
