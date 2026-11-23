@@ -96,12 +96,9 @@ async def main():
 
             # Update FSM using the filtered pose.
             # LOCAL navigation overrides GLOBAL motion control.
-            cmd = fsm.step(
-                pose=pose,
-                proximity=proximity,
-                dt=dt,
-                tracker_event=tracker.last_event
-            )
+            # The tracker event ("reset" = the robot was moved, path replanned) is passed by
+            # position: the argument is tracker_event on main and localization_event on fsm.
+            cmd = fsm.step(pose, proximity, dt, tracker.last_event)
 
             # Apply motor commands.
             if ENABLE_MOTORS:

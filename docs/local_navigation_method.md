@@ -85,7 +85,7 @@ The algorithm (`LocalNavigator.step()`, called at every control step, ~10 Hz, no
 of the robot (differential-drive commands, body shape at corners), and the *goal direction* (side choice,
 leave rule). It runs at every control step.
 
-**In simulation** (`src/local_navigation/sim.py`, 12 scenarios: boxes head-on/offset/rotated, wide wall,
+**In simulation** (`src/local_navigation/simulation.py`, 12 scenarios: boxes head-on/offset/rotated, wide wall,
 cylinders, two obstacles, waypoint under the obstacle):
 - 12/12 runs without noise and 36/36 with sensor noise reach the target without collision;
 - the smallest gap between the robot and an obstacle is 16 mm (median 23 mm).

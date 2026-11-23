@@ -143,7 +143,7 @@ final goal (`can_skip=False`).
 From the repository root:
 ```bash
 python -m pytest src/local_navigation -q                # tests (or: python -m src.local_navigation.test_local_navigation)
-python -m src.local_navigation.sim                      # all scenarios; --scenario "wide wall" --animate
+python -m src.local_navigation.simulation                      # all scenarios; --scenario "wide wall" --animate
 python -m src.local_navigation.robot_test sensors       # robot: live readings
 python -m src.local_navigation.robot_test target --dist 800 --robot baptiste
 ```

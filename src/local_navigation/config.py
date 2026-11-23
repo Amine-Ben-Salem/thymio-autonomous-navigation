@@ -3,7 +3,7 @@
 All proximity values are raw Thymio `prox.horizontal` readings (0 = nothing, ~4500 = touching).
 All speeds are Thymio motor units (the calibration converts them to mm/s, ~0.35 mm/s per unit).
 
-The thresholds were tuned in the simulator (src/local_navigation/sim.py) with the sensor model of
+The thresholds were tuned in the simulator (src/local_navigation/simulation.py) with the sensor model of
 sensors.py. They must be checked on the real robot with notebooks/local_navigation_test.ipynb.
 """
 from dataclasses import dataclass
