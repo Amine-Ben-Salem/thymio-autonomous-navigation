@@ -226,3 +226,69 @@ def test_robot_body_stays_in_the_arena_along_the_path():
     state, _, poses, _ = drive([box(500, 190, 160, 160)], [], (100, 120, 0.0), (900, 120))
     assert state == State.GOAL
     assert poses[:, 1].min() > 55 - 10                  # half-width 55 mm: body at most ~1 cm off the edge
+
+
+# ------------------------------------------------------------------ bottle on the robot (23 Nov)
+# Map, start and goal of the run fsm_20261123_141803; a 74 mm bottle just after a waypoint, 143 mm from the
+# bottom edge of the arena: room below it for the 110 mm robot. On the robot, the avoidance was ended by a false
+# "target blocked", the bottle was added with the 80 mm margin, and the replanned path went the long way round.
+BOTTLE_ARENA = (871.8, 820.8)
+BOTTLE_MAP = [np.array(p, float) for p in ([[340, 409], [257, 243], [425, 261], [466, 348]],
+                                           [[610, 405], [709, 371], [698, 451], [671, 512], [656, 534]],
+                                           [[183, 591], [320, 660], [317, 667], [150, 726]])]
+BOTTLE_START, BOTTLE_GOAL = (679.0, 265.0, -2.4365), (124.0, 254.0)
+
+
+def bottle(cy=180.0, cx=352.0, r=37.0):
+    a = np.linspace(0, 2 * np.pi, 16, endpoint=False)
+    return np.c_[cx + r * np.cos(a), cy + r * np.sin(a)]
+
+
+def drive_bottle(t_max=150.0, **fsm_kwargs):
+    config.use_arena(*BOTTLE_ARENA)
+    fsm, phys = RobotFSM(Map(*BOTTLE_ARENA, BOTTLE_MAP), BOTTLE_GOAL, **fsm_kwargs), World([bottle()])
+    pose, t, poses, min_phys = BOTTLE_START, 0.0, [BOTTLE_START], np.inf
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        while t < t_max:
+            cmd = fsm.step(pose, list(phys.prox(pose)), 0.1)
+            if cmd.state in (State.GOAL, State.ERROR):
+                break
+            pose = move(pose, cmd.left, cmd.right, 0.1)
+            poses.append(pose)
+            min_phys = min(min_phys, phys.clearance(pose))
+            t += 0.1
+    return cmd.state, t, np.array(poses), min_phys
+
+
+def test_bottle_passed_on_the_side(monkeypatch):
+    state, t, poses, min_phys = drive_bottle()
+    assert state == State.GOAL and t < 45
+    assert poses[:, 1].max() < 400                       # below the bottle, not around the black obstacles
+    assert min_phys > 5 and poses[:, 1].min() > 45        # does not touch the bottle, stays in the arena
+
+
+def test_bottle_with_the_former_settings_goes_the_long_way(monkeypatch):
+    from src.fsm import fsm as fsm_module
+    monkeypatch.setattr(fsm_module, "DETECTED_PAD_MM", 10.0)
+    state, t, poses, _ = drive_bottle(blocked_target_mm=1e9, detected_margin=25.0, resume_path=False)
+    assert state == State.GOAL and poses[:, 1].max() > 550 and t > 55
+
+
+def test_target_behind_the_obstacle_is_not_blocked():
+    """'Target blocked' only when the obstacle seen is within BLOCKED_TARGET_MM of the target."""
+    fsm = RobotFSM(Map(*ARENA, []), (900, 600))
+    fsm._seen_points = [np.c_[np.full(5, 400.0), np.linspace(300, 340, 5)]]   # a wall at x = 400
+    assert not fsm._target_blocked_possible((600.0, 320.0))                    # 20 cm behind it
+    assert fsm._target_blocked_possible((440.0, 320.0))                        # against it
+
+
+def test_old_path_resumed_when_still_free():
+    from src.global_navigation import GlobalNavigator
+    fsm = RobotFSM(Map(*ARENA, []), (900, 100))
+    fsm.global_nav = GlobalNavigator([(100.0, 100.0), (500.0, 300.0), (900.0, 100.0)])
+    fsm.global_nav.index = 1
+    fsm._set_detected([box(300, 450, 60, 60)])                                # an obstacle off the path
+    assert fsm._resume_path((350.0, 250.0, 0.0)) == [(350.0, 250.0), (900.0, 100.0)]   # shortcut to the goal
+    fsm._set_detected([box(700, 200, 60, 60)])                                # now on the last segment
+    assert fsm._resume_path((350.0, 250.0, 0.0)) is None                      # replan

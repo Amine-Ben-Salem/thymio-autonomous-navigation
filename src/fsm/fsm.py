@@ -46,7 +46,7 @@ ARENA_WALL_MM = 100.0          # thickness of the virtual walls along the arena 
 # Obstacles detected while avoiding: points closer than this belong to the same obstacle, and each point
 # is padded by a small square (a wall seen from one side gives points on a line: no area otherwise).
 DETECTED_CLUSTER_MM = 100.0
-DETECTED_PAD_MM = 10.0
+DETECTED_PAD_MM = 5.0          # gives an area to a wall seen from one side (was 10: see DETECTED_MARGIN_MM)
 DETECTED_GRID_MM = 5.0         # points are merged on this grid (the same wall is seen at every step)
 
 # Which points are kept. 1200 ~ 100 mm with the sensor model: it drops the weakest readings (1000-1200,
@@ -58,6 +58,44 @@ DETECTED_GRID_MM = 5.0         # points are merged on this grid (the same wall i
 POINT_MIN_READING = 1200.0
 POINT_MAX_STD_MM = 10.0        # filter uncertainty (x, y) above which the pose is not trusted
 POINT_MAX_TURN_RATE = 0.8      # rad/s: faster, a small heading error moves the points (pivot: ~0.45)
+
+# Detected obstacles are grown by half the robot width + this margin (55 + 10 = 65 mm), less than the map
+# obstacles (55 + 25 = 80 mm): the 25 mm cover the camera error and the drift while the camera is hidden,
+# but a physical obstacle is seen live by the proximity sensors, and the local navigation corrects if the
+# robot gets too close. On the robot (bottle, 23 Nov) the 80 mm closed a passage on the side of the bottle.
+# The detected polygon is already larger than the obstacle: the points fall short of its surface along the
+# ~24 deg beam (a 74 mm bottle came out ~100 x 120 mm in simulation), plus DETECTED_PAD_MM. Bottle 130 / 143 mm
+# from the arena edge, robot 110 mm wide, in simulation (bottle run of 23 Nov):
+#   margin 25, pad 10 (before): the long way round, 61 s, both cases
+#   margin 15, pad 10: long way, both;  margin 10, pad 5: long way / below in 34 s, 14 mm from the bottle
+#   margin  5, pad 2: below in 34 s, 13 / 10 mm from the bottle
+DETECTED_MARGIN_MM = 10.0
+
+# A waypoint is "blocked" (the local navigation may give it up) only if it is this close to the obstacle
+# being avoided: the robot cannot put its wheel axle on it. Before, the local navigation alone decided,
+# from "came within 25 cm of the waypoint and moving away again": on the robot it fired while the robot was
+# backing around a bottle with the waypoint 20 cm behind it, ended the avoidance and made the robot go the
+# long way round.
+BLOCKED_TARGET_MM = 80.0
+
+
+def grow_detected(polys, margin=DETECTED_MARGIN_MM):
+    from ..vision import config
+    return [grow_polygon(p, config.ROBOT_RADIUS_MM + margin) for p in polys]
+
+
+def segment_free(a, b, grown):
+    """The segment a -> b does not enter any grown obstacle; from an `a` closer than the clearance to an
+    obstacle (right after an avoidance), it may cross that one's grown border if it leaves it outwards."""
+    from ..vision.graph import _halfplanes, leaves_outwards, segment_enters, strictly_inside
+    for g in grown:
+        planes = _halfplanes(g)
+        if strictly_inside(a, g):
+            if not leaves_outwards(a, b, planes):
+                return False
+        elif segment_enters(a, b, g, planes):
+            return False
+    return True
 
 
 def sensed_points(proximity, pose, min_reading=0.0):
@@ -75,8 +113,7 @@ def sensed_points(proximity, pose, min_reading=0.0):
                  y + s * sx + c * sy + d[ok] * np.sin(th + sa)]
 
 
-def obstacles_from_points(points, cluster_mm=DETECTED_CLUSTER_MM, pad_mm=DETECTED_PAD_MM,
-                          grid_mm=DETECTED_GRID_MM):
+def obstacles_from_points(points, cluster_mm=DETECTED_CLUSTER_MM, pad_mm=None, grid_mm=DETECTED_GRID_MM):
     """Convex counter-clockwise polygons around the groups of points (single-link: two points closer than
     cluster_mm are in the same group)."""
     pts = np.asarray(points, dtype=float).reshape(-1, 2)
@@ -94,6 +131,7 @@ def obstacles_from_points(points, cluster_mm=DETECTED_CLUSTER_MM, pad_mm=DETECTE
             for k in np.flatnonzero(near[j] & (group < 0)):
                 group[k] = i
                 stack.append(k)
+    pad_mm = DETECTED_PAD_MM if pad_mm is None else pad_mm
     pad = pad_mm * np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]], dtype=float)
     polys = []
     for g in np.unique(group):
@@ -159,7 +197,8 @@ class RobotFSM:
                  waypoint_tolerance=20.0, goal_tolerance=30.0,
                  planner="A*", local_nav=None, map_sensors=True, map_sensor_margin=MAP_SENSOR_MARGIN_MM,
                  arena_edges=True, remember_obstacles=True, point_min_reading=POINT_MIN_READING,
-                 point_max_std=POINT_MAX_STD_MM, point_max_turn_rate=POINT_MAX_TURN_RATE):
+                 point_max_std=POINT_MAX_STD_MM, point_max_turn_rate=POINT_MAX_TURN_RATE,
+                 detected_margin=DETECTED_MARGIN_MM, blocked_target_mm=BLOCKED_TARGET_MM, resume_path=True):
         """motion_controller(pose, target) -> (left_speed, right_speed).
 
         The external control module must be adapted to this callable signature.
@@ -167,7 +206,10 @@ class RobotFSM:
         map_sensors: give the map obstacles to the local navigation as virtual proximity readings
         while it avoids (see MAP_SENSOR_MARGIN_MM); with arena_edges, the edges of the arena too.
         remember_obstacles: add the obstacles seen while avoiding to the map before replanning, from the
-        points kept by point_min_reading, point_max_std and point_max_turn_rate (see POINT_MIN_READING).
+        points kept by point_min_reading, point_max_std and point_max_turn_rate (see POINT_MIN_READING),
+        grown by half the robot width + detected_margin.
+        blocked_target_mm: see BLOCKED_TARGET_MM. resume_path: after an avoidance, follow the old path again
+        when it is still free (from its farthest reachable waypoint) instead of replanning.
         """
         self.base_map = world_map          # the map built by the vision (black obstacles only)
         self.world_map = world_map         # base map + detected obstacles: used for planning
@@ -177,6 +219,9 @@ class RobotFSM:
         self.point_min_reading = point_min_reading
         self.point_max_std = point_max_std
         self.point_max_turn_rate = point_max_turn_rate
+        self.detected_margin = detected_margin
+        self.blocked_target_mm = blocked_target_mm
+        self.resume_path = resume_path
         self._seen_points = []             # sensor points of the current avoidance
         self._last_pose = None             # pose of the previous step, for the turn rate
         self.goal = tuple(goal) if goal is not None else None
@@ -214,7 +259,41 @@ class RobotFSM:
         self.detected_obstacles = list(detected)
         base = self.base_map
         self.world_map = Map(base.width_mm, base.height_mm, list(base.obstacles) + self.detected_obstacles)
-        self.grown_obstacles = grow_obstacles(self.world_map)
+        # map obstacles grown by 80 mm, detected ones by 70 mm (DETECTED_MARGIN_MM)
+        self.grown_obstacles = grow_obstacles(base) + grow_detected(self.detected_obstacles,
+                                                                    self.detected_margin)
+
+    def _target_blocked_possible(self, target):
+        """May the local navigation give up this waypoint? Only if the obstacle seen (this avoidance and the
+        known ones) is within BLOCKED_TARGET_MM of it, or after a lap of the obstacle."""
+        if abs(getattr(self.local_nav, "turned", 0.0)) > pi:
+            return True
+        pts = [self.detected_points] + self._seen_points
+        pts = np.vstack([p for p in pts if len(p)]) if any(len(p) for p in pts) else np.empty((0, 2))
+        if len(pts) == 0:
+            return False
+        return bool(np.min(np.hypot(pts[:, 0] - target[0], pts[:, 1] - target[1])) < self.blocked_target_mm)
+
+    def _resume_path(self, pose):
+        """After an avoidance: the old path from its farthest waypoint that the robot can reach in a straight
+        line, if the rest of it is still free (with the obstacle just added). None if there is no such waypoint:
+        then the path is replanned."""
+        old = getattr(self.global_nav, "path", None)
+        if old is None:
+            return None
+        path = [tuple(map(float, p)) for p in old]
+        rest = path[max(getattr(self.global_nav, "index", 1), 1):]
+        if not rest:
+            return None
+        grown = self.grown_obstacles
+        free_after = [True] * len(rest)              # free_after[k]: rest[k] -> ... -> goal is free
+        for k in range(len(rest) - 2, -1, -1):
+            free_after[k] = free_after[k + 1] and segment_free(rest[k], rest[k + 1], grown)
+        start = (float(pose[0]), float(pose[1]))
+        for k in range(len(rest) - 1, -1, -1):        # farthest first: no going back to a passed waypoint
+            if free_after[k] and segment_free(start, rest[k], grown):
+                return [start] + rest[k:]
+        return None
 
     def add_known_points(self, points):
         """Points of obstacles detected before (e.g. in the previous trials of main.py): their obstacles are
@@ -287,7 +366,8 @@ class RobotFSM:
 
         # Update local navigation
         local = self.local_nav.step(
-            self._proximity_with_map(proximity, pose), pose, target, dt, can_skip=not final_target,
+            self._proximity_with_map(proximity, pose), pose, target, dt,
+            can_skip=not final_target and self._target_blocked_possible(target),
             ground=ground,
         )
 
@@ -342,6 +422,15 @@ class RobotFSM:
         if local.finished:
             before = self.detected_points
             added = self._remember_seen_obstacles() if self.remember_obstacles else False
+            # Normal end (the way to the target is free): follow the old path again if it still is. Replanning
+            # the whole path could pick a long detour for an obstacle already passed.
+            if self.resume_path and not getattr(local, "target_blocked", False):
+                resumed = self._resume_path(pose)
+                if resumed is not None:
+                    self.global_nav = GlobalNavigator(resumed, tolerance=self.waypoint_tolerance)
+                    self.state = State.GLOBAL
+                    note = "obstacle added to the map, " if added else ""
+                    return Command(state=State.GLOBAL, reason=f"Local navigation finished: {note}path resumed")
             if added and not self._plan(pose):
                 # The obstacle seen closes every way to the goal (or covers it): forget these points
                 self.detected_points = before

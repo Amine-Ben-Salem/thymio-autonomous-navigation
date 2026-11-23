@@ -43,7 +43,7 @@ def run(remember, t_max=150.0, dt=0.1):
             cmd = fsm.step(pose, list(phys.prox(pose)), dt)
             if first_path is None and fsm.global_nav is not None:
                 first_path = np.array(fsm.global_nav.path)
-            replans += "replanned" in cmd.reason
+            replans += "Local navigation finished" in cmd.reason
             if cmd.state in (State.GOAL, State.ERROR):
                 break
             pose = move(pose, cmd.left, cmd.right, dt)
@@ -68,7 +68,7 @@ def draw(ax, r, title):
     ax.plot(*START[:2], "o", c="tab:blue")
     ax.plot(*GOAL, "*", c="tab:green", ms=14)
     end = "goal reached" if r["state"] == State.GOAL else "goal not reached"
-    ax.set_title(f"{title}\n{end} after {r['t']:.0f} s, {r['replans']} replans", fontsize=10)
+    ax.set_title(f"{title}\n{end} after {r['t']:.0f} s, {r['replans']} avoidances", fontsize=10)
     ax.set_aspect("equal")
     ax.set_xlim(-30, W + 30)
     ax.set_ylim(-30, H + 30)
@@ -88,7 +88,7 @@ def main():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     fig.savefig(OUT, dpi=130)
     for name, r in (("without", before), ("with", after)):
-        print(f"{name:7s}: {r['state'].name} after {r['t']:.1f} s, {r['replans']} replans, "
+        print(f"{name:7s}: {r['state'].name} after {r['t']:.1f} s, {r['replans']} avoidances, "
               f"lowest y {r['poses'][:, 1].min():.0f} mm")
     print("saved", os.path.normpath(OUT))
 

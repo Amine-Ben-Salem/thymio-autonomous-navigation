@@ -126,6 +126,12 @@ inside the grown obstacle, is no longer a node of the graph, so the new path doe
 waypoint keeps getting closer until the leave rule fires, so the avoidance does not end early (tested).
 This check is disabled for the final goal (`can_skip=False`).
 
+On the robot (23 Nov, a bottle) the first rule fired by mistake: the robot was backing around the bottle
+with the waypoint 20 cm behind it. The FSM now gives `can_skip=True` only when the obstacle points it has
+seen are within 80 mm of the waypoint, or after half a lap (`RobotFSM._target_blocked_possible`). After a
+normal end of the avoidance, the FSM resumes the old path when it is still free instead of replanning
+(`RobotFSM._resume_path`), and detected obstacles are grown by 65 mm instead of 80 (`DETECTED_MARGIN_MM`).
+
 ## Project requirements → design (Week 9 project presentation + "Common pitfalls")
 
 | Requirement / pitfall | How it is handled |
