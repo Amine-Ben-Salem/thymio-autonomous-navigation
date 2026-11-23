@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from src.vision import StaticSource, Vision, config, synthetic  # noqa: E402
 from src.vision.geometry import wrap_angle  # noqa: E402
 
-W, H = 700.0, 500.0                     # rectangle of corner-marker centres on a table
+W, H = 700.0, 500.0                     # rectangle of outer corner-marker corners on a table
 CAMERA = (350.0, 250.0, 1000.0)         # camera 1 m above the middle (sees the 4 whole markers)
 
 
@@ -42,7 +42,8 @@ def test_pose_in_a_smaller_arena(small_arena, robot):
 
 def test_only_the_corners_change(small_arena):
     assert config.CORNER_IDS == {0: (0.0, 0.0), 1: (W, 0.0), 2: (W, H), 3: (0.0, H)}
-    assert config.ROBOT_SIZE_MM == 70.0 and config.CORNER_SIZE_MM == 100.0
+    default = config._DEFAULT_SETTINGS
+    assert config.ROBOT_SIZE_MM == default["ROBOT_SIZE_MM"] and config.CORNER_SIZE_MM == default["CORNER_SIZE_MM"]
 
 
 def test_forgetting_the_size_gives_wrong_poses(small_arena):

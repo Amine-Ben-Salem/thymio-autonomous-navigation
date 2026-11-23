@@ -1,6 +1,7 @@
 """Live test of the pose filter: Thymio + webcam + PoseTracker, drawn on the camera image.
 
-    python notebooks/tracker_live.py --camera 1 --arena 690 460
+    python notebooks/tracker_live.py                      # arena and camera of src/vision/config.py
+    python notebooks/tracker_live.py --arena 1238 572     # arena measured with a tape, if it differs
 
 Drive the robot with the keyboard (click on the image window first):
     w / s       forward / backward              a / d    turn on the spot, left / right
@@ -185,7 +186,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--camera", type=int, default=config.CAMERA_INDEX)
     ap.add_argument("--arena", nargs=2, type=float, metavar=("W", "H"),
-                    help="arena size if not A0: distances between the corner-marker centres, in mm")
+                    help="arena size if not the one of src/vision/config.py: distances between the OUTER corners of "
+                         "the corner markers, 0 -> 1 and 0 -> 3, in mm")
     ap.add_argument("--robot", default="baptiste", help="calibration folder data/calibration/robot_<name>")
     ap.add_argument("--camera-std", nargs=2, type=float, metavar=("MM", "DEG"),
                     default=(DEFAULT_CAMERA_STD[0], np.degrees(DEFAULT_CAMERA_STD[2])),

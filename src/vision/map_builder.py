@@ -1,7 +1,7 @@
 """Static obstacle map, built ONCE from one frame (robot and goal off the arena).
 
 Pipeline (to be shown step by step in a demo notebook for the report):
-  1. warp the image to a top view of the sheet, 1 px = 1 / MAP_PX_PER_MM mm;
+  1. warp the image to a top view of the arena, 1 px = 1 / MAP_PX_PER_MM mm;
   2. grayscale: obstacles are black and the paper is white, so they differ in
      brightness, not in hue. Colour is not needed.
   3. lighting normalisation: divide by an estimate of the local paper
@@ -14,8 +14,9 @@ Pipeline (to be shown step by step in a demo notebook for the report):
   5. closing: fills small holes and cracks. No opening: it would shave sharp
      corners off (a 30 deg tip loses ~9 mm), making obstacles look SMALLER
      than they are; isolated speckles are removed by the area filter instead;
-  6. erase the corner markers (known positions) and a thin band along the
-     sheet edge;
+  6. erase the corner markers (known positions, inside the arena, plus a
+     band that also hides the edge of the cut-out marker) and a thin band
+     along the arena edge;
   7. contours -> drop small blobs -> convex hull of each obstacle (our
      obstacles are convex, so the hull contains the whole shape), then merge
      the hull's tiny edges with approxPolyDP; this can cut inwards by at most
@@ -30,7 +31,7 @@ import cv2
 import numpy as np
 
 from . import config
-from .geometry import ArenaFrame, signed_area
+from .geometry import ArenaFrame, corner_marker_world, signed_area
 
 
 @dataclass
@@ -88,10 +89,12 @@ def build_map(frame_bgr, arena: ArenaFrame, detections=None):
     binary[:, :b] = 0
     binary[:, -b:] = 0
     T = world_to_topview()
-    half = config.CORNER_SIZE_MM / 2.0 + config.MARKER_MASK_MARGIN_MM
-    for (cx, cy) in config.CORNER_IDS.values():
-        p0 = T @ [cx - half, cy - half, 1.0]
-        p1 = T @ [cx + half, cy + half, 1.0]
+    for i in config.CORNER_IDS:
+        sq = corner_marker_world(i)
+        lo = sq.min(axis=0) - config.MARKER_MASK_MARGIN_MM
+        hi = sq.max(axis=0) + config.MARKER_MASK_MARGIN_MM
+        p0 = T @ [lo[0], lo[1], 1.0]
+        p1 = T @ [hi[0], hi[1], 1.0]
         cv2.rectangle(binary, tuple(np.round(p0[:2]).astype(int)), tuple(np.round(p1[:2]).astype(int)), 0, -1)
     # Robot / goal markers, if someone forgot to remove them: erase their outline too.
     for mid in (config.ROBOT_ID, config.GOAL_ID):

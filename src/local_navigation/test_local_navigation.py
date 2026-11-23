@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # repository root
 
 from src.local_navigation import AVOIDING, IDLE, LEFT, RIGHT, LocalNavigator  # noqa: E402
 from src.local_navigation.sensors import distance_to_prox, mirror, prox_to_distance  # noqa: E402
-from src.local_navigation.sim import SCENARIOS, World, box, run, run_scenario  # noqa: E402
+from src.local_navigation.simulation import SCENARIOS, World, box, run, run_scenario  # noqa: E402
 
 START, TARGET = (0.0, 0.0, 0.0), (800.0, 0.0)
 
@@ -162,7 +162,7 @@ class FakeThymio:
 
     # client API
     async def sleep(self, duration):
-        from src.local_navigation.sim import move
+        from src.local_navigation.simulation import move
         self.pose = move(self.pose, *self.targets, duration)
         self.clock += duration
         self._sense()
@@ -238,7 +238,7 @@ def test_robot_test_code_on_fake_thymio():
 
 def test_driver_program_transpiles_to_thymio_aseba():
     from tdmclient.atranspiler import ATranspiler
-    import src.local_navigation.robot_test as rt
+    import src.robot.connection as rt    # driver moved from robot_test.py to src/robot
     aseba = ATranspiler.simple_transpile(rt.DRIVER_PROGRAM)
     for expected in ("onevent drive", "motor.left.target", "motor.right.target", "call leds.top(",
                      "timer.period[0] = 100", "onevent timer0", "watchdog >= 10"):
@@ -247,7 +247,7 @@ def test_driver_program_transpiles_to_thymio_aseba():
 
 def test_set_motors_clips_to_thymio_range():
     import asyncio
-    import src.local_navigation.robot_test as rt
+    import src.robot.connection as rt    # driver moved from robot_test.py to src/robot
     fake = FakeThymio(World([]))
 
     async def scenario():

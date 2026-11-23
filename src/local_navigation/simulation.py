@@ -4,14 +4,14 @@ Unicycle robot driven by Thymio wheel speeds, convex polygon obstacles, the 7 ho
 sensors simulated by ray casting + the reading/distance model of sensors.py.
 
     from src.local_navigation import LocalNavigator
-    from src.local_navigation.sim import World, box, run
+    from src.local_navigation.simulation import World, box, run
     world = World([box(400, 0, 150, 150)])
     result = run(world, LocalNavigator(), start=(0, 0, 0), target=(800, 0))
     result.reached, result.collided, result.min_clearance
 
 Demo, from the repository root:
-    python -m src.local_navigation.sim                    # all scenarios in one figure
-    python -m src.local_navigation.sim --scenario "wide wall" --animate
+    python -m src.local_navigation.simulation                    # all scenarios in one figure
+    python -m src.local_navigation.simulation --scenario "wide wall" --animate
 """
 import math
 from dataclasses import dataclass, field
@@ -280,7 +280,7 @@ def animate(name, noise_std=0.0, step=4):
 
 
 def main():
-    """python -m src.local_navigation.sim [--scenario NAME] [--noise 80] [--animate] [--save fig.png]"""
+    """python -m src.local_navigation.simulation [--scenario NAME] [--noise 80] [--animate] [--save fig.png]"""
     import argparse
     import matplotlib.pyplot as plt
     ap = argparse.ArgumentParser(description="Local navigation in the simulator (no robot needed).")

@@ -12,7 +12,7 @@ get_robot_pose() returns None when there is no usable measurement:
   * the robot marker is not detected (camera hidden, blur, occlusion),
   * the marker does not look like a square of the right size once mapped to mm
     (partly hidden or blurred -> the pose would be wrong),
-  * the pose falls outside the sheet,
+  * the pose falls outside the arena,
   * the camera moved while a corner marker is hidden (mapping not trustworthy).
 The reason of the last None is in vision.status["reason"].
 vision.t_capture is the capture time (time.monotonic()) of the image the last
@@ -29,7 +29,7 @@ import numpy as np
 
 from . import config
 from .camera import Camera
-from .geometry import ArenaFrame, inside_arena, marker_pose, wrap_angle
+from .geometry import ArenaFrame, corner_marker_world, inside_arena, marker_pose, wrap_angle
 from .map_builder import Map, build_map
 from .markers import detect
 
@@ -122,7 +122,7 @@ class Vision:
         if not seen:
             return False  # nothing to compare with: keep the last mapping
         pts = self.arena.to_floor(np.array([det[i].mean(axis=0) for i in seen]))
-        ref = np.array([config.CORNER_IDS[i] for i in seen])
+        ref = np.array([corner_marker_world(i).mean(axis=0) for i in seen])
         return np.max(np.linalg.norm(pts - ref, axis=1)) > config.CAMERA_MOVED_MM
 
     def _robot_pose(self, det):
@@ -184,14 +184,14 @@ class MockVision:
         self._last_frame = -1
         self.status = {"reason": "mock"}
         self.t_capture = None
-        self.corners = np.array([[200.0, 200.0], [1000.0, 200.0], [1000.0, 650.0], [200.0, 650.0]])
+        self.corners = np.array([[200.0, 120.0], [1040.0, 120.0], [1040.0, 450.0], [200.0, 450.0]])
 
     def setup(self, timeout=10.0):
         pass
 
     def build_map(self):
-        obstacles = [np.array([[450.0, 300.0], [650.0, 300.0], [650.0, 500.0], [450.0, 500.0]]),
-                     np.array([[800.0, 450.0], [900.0, 400.0], [950.0, 550.0]])]
+        obstacles = [np.array([[450.0, 200.0], [650.0, 200.0], [650.0, 380.0], [450.0, 380.0]]),
+                     np.array([[800.0, 300.0], [900.0, 250.0], [950.0, 400.0]])]
         return Map(config.ARENA_W_MM, config.ARENA_H_MM, obstacles)
 
     def true_pose(self, t):
@@ -222,7 +222,7 @@ class MockVision:
                 float(wrap_angle(th + n[2] * np.radians(self.NOISE_DEG))))
 
     def get_goal(self):
-        return (1050.0, 700.0)
+        return (1100.0, 500.0)
 
     def close(self):
         pass

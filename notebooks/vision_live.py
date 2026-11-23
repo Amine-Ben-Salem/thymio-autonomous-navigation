@@ -1,10 +1,10 @@
 """Live vision viewer (webcam or iPhone via Continuity Camera).
 
     python notebooks/vision_live.py --list                     # find the camera index
-    python notebooks/vision_live.py --camera 1                 # real A0 arena
+    python notebooks/vision_live.py --camera 1                 # real A3 arena
     python notebooks/vision_live.py --camera 1 --ipad 193 123  # iPad test arena (W H from the page)
     python notebooks/vision_live.py --camera 1 --arena 700 500 # smaller rectangle of printed markers
-                                                               # (W H = measured distances between centres)
+                                                               # (W H = measured distances between outer corners)
 
 Keys:  m = build the obstacle map (robot and goal off the arena), shows the grown obstacles
        p = path preview on/off (visibility graph + a small Dijkstra, only for this viewer;
@@ -65,7 +65,7 @@ def main():
                        help="use the iPad test arena (notebooks/ipad_test_arena.html), W H in mm as shown on the page")
     arena.add_argument("--arena", nargs=2, type=float, metavar=("W", "H"),
                        help="printed markers placed in a smaller rectangle: W H = measured distances between "
-                            "the centres of markers 0 -> 1 and 0 -> 3, in mm")
+                            "the OUTER corners of markers 0 -> 1 and 0 -> 3, in mm")
     args = ap.parse_args()
     if args.ipad:
         config.use_ipad_test(*args.ipad)
