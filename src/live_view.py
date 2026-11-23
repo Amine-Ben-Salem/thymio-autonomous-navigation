@@ -15,6 +15,7 @@
 
 What is drawn on the camera image:
 - the arena, the markers, the obstacles (red) and the obstacles grown by the robot clearance (orange);
+- the physical obstacles the robot saw while avoiding, added to the map by the FSM (purple);
 - the visibility graph (thin grey lines) and the shortest path (green). Before the FSM has planned, they
   are a preview from the robot to the goal, recomputed a few times per second while the robot and the goal
   are placed. Once the FSM plans, its own path is drawn, with the graph it was planned on;
@@ -33,6 +34,7 @@ from .vision import visibility_graph
 from .vision.draw import draw
 
 GREEN, ORANGE, GREY, WHITE = (0, 200, 0), (0, 140, 255), (190, 190, 190), (255, 255, 255)
+PURPLE = (200, 0, 200)
 
 
 def _pt(p):
@@ -67,6 +69,8 @@ class LiveView:
         self.pose, self.tracker, self.cmd = pose, tracker, cmd
         if camera_pose is not None:
             self.camera_pose = camera_pose
+        if self.fsm is not None:                 # grows when the FSM adds a detected obstacle
+            self.grown = self.fsm.grown_obstacles
 
     async def run(self):
         """Refresh the window until close()."""
@@ -100,6 +104,8 @@ class LiveView:
                 cv2.line(base, _pt(p), _pt(q), GREY, 1, cv2.LINE_AA)
         img = draw(base, self.vision, None, self.world_map, self.grown, path)
         if arena is not None:
+            for poly in getattr(self.fsm, "detected_obstacles", None) or []:
+                cv2.polylines(img, [np.round(arena.to_image(poly)).astype(np.int32)], True, PURPLE, 2)
             if self.camera_pose is not None:
                 self._draw_pose(img, arena, self.camera_pose, GREEN)
             if self.tracker is not None and self.tracker.initialized:

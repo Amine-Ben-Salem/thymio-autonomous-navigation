@@ -78,26 +78,23 @@ uses the pose and target we already have. The full comparison with the methods o
   any state ── tracker restarted on the camera (kidnapping) ──► REPLAN ──► FOLLOW_PATH
 ```
 
-The main loop, ~10 Hz:
+The main loop, ~10 Hz, is `RobotFSM.step()` (`src/fsm/fsm.py`, called by `main.py`). In short:
 
 ```python
 pose = tracker.update(left_speed, right_speed, vision.get_robot_pose(), t_camera=vision.t_capture)
-target = navigation.get_target(pose[:2])                    # GlobalNavigation (waypoint tracking)
-is_goal = navigation.index == len(navigation.path) - 1
-cmd = local_nav.step(node.v.prox.horizontal, pose, target, dt, can_skip=not is_goal)
-if cmd.target_blocked:                                      # waypoint under the obstacle: skip it
-    navigation.index += 1
-elif cmd.finished:                                          # we left the obstacle: replan
-    segments, S, G = visibility_graph(world_map, start=pose[:2], goal=goal)
-    path, _, _ = global_path_find(segments, S, G, "A*")
-    navigation = GlobalNavigation(path)
-if cmd.finished:
-    target = navigation.get_target(pose[:2])
-# Kidnapping (tracker restarted on the camera) or new goal: local_nav.reset(), then replan.
+target = navigation.get_target(pose[:2])                    # GlobalNavigator (waypoint tracking)
+cmd = local_nav.step(prox_with_map, pose, target, dt, can_skip=not is_goal, ground=ground)
+if cmd.active:                                              # remember where the sensors see the obstacle
+    seen_points += sensed_points(node.v.prox.horizontal, pose)
+if cmd.finished:                                            # the avoidance ended (left it, blocked, too long)
+    world_map.obstacles += obstacles_from_points(seen_points)   # the obstacle seen, added to the map
+    navigation = replan(world_map, pose, goal)              # visibility graph + A* from the current pose
 if cmd.active:
     left, right = cmd.left, cmd.right
 else:
-    left, right = motion_control(pose, target)              # to be written (motion_control/)
+    left, right = motion_control(pose, target)
+# prox_with_map: real readings + virtual ones for the black map obstacles and the arena edges.
+# Kidnapping (ground sensors, or tracker restarted on the camera): local_nav.reset(), then replan.
 ```
 
 **Why replan after an avoidance** instead of resuming the old path:
@@ -106,10 +103,17 @@ else:
 - `GlobalNavigation` only moves to the next waypoint once the current one is reached, so it would
   send the robot back.
 
-Planning from the current pose on the static map is cheap (small visibility graph) and always valid.
+Planning from the current pose is cheap (small visibility graph) and always valid.
 
-The unknown obstacle is **not** added to the map: the sensors only see ~10 cm, so its size is unknown.
-If the new path goes into it again, the robot simply goes around it again, keeping the same side.
+**The obstacle seen is added to the map before replanning.** While avoiding, every reading of the
+proximity sensors gives a point of its surface (sensor pose + reading/distance model); when the avoidance
+ends, the FSM adds the convex hull of these points to the map, grown like the other obstacles. Without it,
+the replanned path is computed on the map of the start, which does not know the obstacle: if the obstacle
+closes the passage of the path, the new path goes through it again and the robot goes back and forth
+behind it (simulation: 17 replans in 5 min, never at the goal). With it, the new path takes another
+passage (`notebooks/test_fsm_detected_obstacles.py`). The sensors only see ~10 cm, so only the part of the
+obstacle that was seen is known; if the new path runs into an unseen part, the robot goes around it again
+and that part is added too.
 
 **Waypoint under the obstacle** (a pitfall listed by the course): the leave rule never fires, because
 the waypoint stays on the obstacle side. Local navigation detects it and returns `target_blocked=True`:
@@ -117,9 +121,10 @@ the waypoint stays on the obstacle side. Local navigation detects it and returns
   again (it passed the waypoint without being able to reach it); or
 - it made a full lap of the obstacle.
 
-The caller skips that waypoint; replanning would give it again. A reachable waypoint keeps getting
-closer until the leave rule fires, so it is not skipped (tested). This check is disabled for the
-final goal (`can_skip=False`).
+The avoidance ends, the obstacle seen is added to the map and the path is replanned: the waypoint, now
+inside the grown obstacle, is no longer a node of the graph, so the new path does not use it. A reachable
+waypoint keeps getting closer until the leave rule fires, so the avoidance does not end early (tested).
+This check is disabled for the final goal (`can_skip=False`).
 
 ## Project requirements → design (Week 9 project presentation + "Common pitfalls")
 
@@ -128,8 +133,8 @@ final goal (`can_skip=False`).
 | Global obstacles must be avoided by global navigation, **without the sensors** | They must never trigger the prox sensors. Either make them flat (paper/fabric), or make the vision growing margin larger than the sensor range (~10 cm). To check on the set-up |
 | Local obstacles can be **put in the path at any time**, we choose what they are | Detection runs every loop. Choose one kind of obstacle (e.g. white boxes ~10–15 cm, tall enough for the sensors) and tune `PROX_TABLE` / thresholds to it |
 | "Local navigation does not need to be very generic, customise it to your environment" | One algorithm, tuned for convex obstacles of the chosen size |
-| "When is the obstacle passed, and how to go back to global navigation" | Leave rule (target on the free side) + replan from the current pose |
-| "Students go to the next waypoint that is under the obstacle" | `target_blocked` → skip the waypoint |
+| "When is the obstacle passed, and how to go back to global navigation" | Leave rule (target on the free side) + obstacle seen added to the map + replan from the current pose |
+| "Students go to the next waypoint that is under the obstacle" | `target_blocked` ends the avoidance; the obstacle is added to the map, so the replanned path no longer uses that waypoint |
 | Kidnapping, camera hidden during the demo | `local_nav.reset()` on kidnapping. Without camera the EKF pose (odometry) is enough for the leave rule |
 | Live visualisation (10 % of the grade) | Show `cmd.state`, `cmd.side`, `cmd.reason` and the 5 prox bars on the vision overlay; top LED colour on the robot |
 | Report: theory, choices, measured parameters, sources; modules runnable alone | This README + the simulator figures + the measured prox table. Runnable alone: report.ipynb §4, `notebooks/local_navigation_test.ipynb`. Source to cite: Bug algorithms (Lumelsky & Stepanov, 1987) |

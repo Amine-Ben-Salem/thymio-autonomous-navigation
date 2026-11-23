@@ -71,14 +71,17 @@ The algorithm (`LocalNavigator.step()`, called at every control step, ~10 Hz, no
    on the obstacle side** (target ahead or on the free side) **and the front sensors see nothing**.
    From there, heading for the target moves *away* from the obstacle.
 5. **Hand over to global navigation**: the step where the avoidance ends returns `finished`. The main
-   loop **replans from the current pose** on the static map, because the detour may have passed some
-   waypoints. This answers the course pitfall *"how to go back to global navigation"*.
+   loop **adds the obstacle seen to the map** (convex hull of the points where the proximity sensors saw
+   it) and **replans from the current pose**, because the detour may have passed some waypoints, and
+   because the obstacle may close the passage of the old path (without it on the map, the new path would go
+   through it again). This answers the course pitfall *"how to go back to global navigation"*.
 6. **Waypoint under the obstacle** (the other course pitfall): the ex. 2 rule never fires, because the
    waypoint stays on the obstacle side. We detect it in two ways:
    - the robot came within 25 cm of the waypoint and is moving away from it again;
    - it made a full lap of the obstacle (the Bug1 idea, used only as a detector).
 
-   Then `target_blocked` is returned and the main loop skips that waypoint.
+   Then the avoidance ends (`target_blocked`): the obstacle is added to the map and the path replanned;
+   the waypoint, now inside the grown obstacle, is no longer in the graph.
 7. **Dead end**: after 2.5 m (or 90 s) of following, give up and replan.
 
 **How it meets slide 8:** it uses the *sensor readings* (detection, wall following), the *kinematics*
@@ -115,7 +118,7 @@ situations:
   attraction and the robot touches the obstacle; too much repulsion and it does not get past. The right
   balance changes with the obstacle size and the approach angle.
 - **No explicit end**: the field never says *"the obstacle is passed"*. But our architecture needs that
-  moment, to replan and to skip a blocked waypoint (§3, points 5–6).
+  moment, to add the obstacle to the map and replan (§3, points 5–6).
 
 The usual fixes (a sideways force, a random push, a "stuck" detector, a fixed preferred side) add the
 states and rules that the method was supposed to avoid. A potential field with a fixed preferred side
@@ -131,7 +134,7 @@ small, round obstacles placed beside the path.
 - **Bug1** (ex. 3) is the only complete one, but it circles **every** obstacle completely before leaving.
   On the Thymio (~3 cm/s while following), that is 30–60 s per obstacle in a 3-minute demo, and the
   odometry drifts during the lap when the camera is hidden. We use its idea only to *detect* a blocked
-  waypoint (one full lap → skip it).
+  waypoint (one full lap → the avoidance ends and the path is replanned).
 - **Bug2** (ex. 4) would be easy for us: the "start–goal line" is the current segment of the global path.
   But it leaves the obstacle only when it is back on that line. Our rule leaves as soon as the way to the
   target is free, which gives a shorter detour, and we replan anyway. Bug2 would only change the leave

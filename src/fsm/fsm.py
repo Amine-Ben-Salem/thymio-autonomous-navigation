@@ -2,18 +2,28 @@
 
 All positions are millimetres; angles are radians; wheel commands are Thymio units.
 Call step() with the *filtered* pose from PoseTracker, not the raw camera pose.
+
+Physical obstacles (not on the map) seen by the proximity sensors while the local navigation goes around
+them are added to the map when the avoidance ends, before the path is replanned. Without this, the new
+path is computed on the map of the start, which does not know them: if an obstacle closes the passage
+of the path, the replanned path goes through it again, and the robot goes back and forth behind it
+(simulation: 17 replans in 5 min). With it, the replanned path takes another passage. The obstacle is
+known only where the sensors saw it (~10 cm range): the polygon is the convex hull of the points seen.
 """
 from dataclasses import dataclass
 from enum import Enum, auto
 from math import dist
 from typing import Callable, Optional
 
+import cv2
 import numpy as np
 
-from ..vision import visibility_graph, grow_obstacles
+from ..vision import Map, visibility_graph, grow_obstacles
+from ..vision.geometry import signed_area
 from ..vision.graph import grow_polygon
 from ..global_navigation import GlobalNavigator, global_path_find
 from ..local_navigation import LocalNavigator
+from ..local_navigation.sensors import SENSOR_POSES, prox_to_distance
 from ..local_navigation.simulation import World
 from ..motion_control import MotionController
 
@@ -21,7 +31,69 @@ from ..motion_control import MotionController
 # navigation would drive over them while it goes around a physical obstacle. While it avoids, the FSM adds
 # the readings the sensors WOULD give if the map obstacles were walls (ray casting from the filtered pose,
 # same sensor model as the local-navigation simulator), grown by this margin for the pose error.
+# The edges of the arena are given the same way (virtual walls just outside the arena): otherwise the
+# robot goes around an obstacle that touches the edge by driving off the paper.
 MAP_SENSOR_MARGIN_MM = 15.0
+ARENA_WALL_MM = 100.0          # thickness of the virtual walls along the arena edges
+
+# Obstacles detected while avoiding: points closer than this belong to the same obstacle, and each point
+# is padded by a small square (a wall seen from one side gives points on a line: no area otherwise).
+DETECTED_CLUSTER_MM = 100.0
+DETECTED_PAD_MM = 10.0
+DETECTED_GRID_MM = 5.0         # points are merged on this grid (the same wall is seen at every step)
+
+
+def sensed_points(proximity, pose):
+    """(N, 2) world points (mm) of the surfaces seen by the proximity sensors (readings > 0), from the
+    sensor poses and the reading/distance model of the local navigation."""
+    d = prox_to_distance(np.asarray(proximity, dtype=float)[:len(SENSOR_POSES)])
+    ok = np.isfinite(d)
+    if pose is None or not ok.any():
+        return np.empty((0, 2))
+    x, y, th = map(float, pose[:3])
+    sx, sy, sa = SENSOR_POSES[ok].T
+    c, s = np.cos(th), np.sin(th)
+    return np.c_[x + c * sx - s * sy + d[ok] * np.cos(th + sa),
+                 y + s * sx + c * sy + d[ok] * np.sin(th + sa)]
+
+
+def obstacles_from_points(points, cluster_mm=DETECTED_CLUSTER_MM, pad_mm=DETECTED_PAD_MM,
+                          grid_mm=DETECTED_GRID_MM):
+    """Convex counter-clockwise polygons around the groups of points (single-link: two points closer than
+    cluster_mm are in the same group)."""
+    pts = np.asarray(points, dtype=float).reshape(-1, 2)
+    if len(pts) == 0:
+        return []
+    pts = np.unique(np.round(pts / grid_mm) * grid_mm, axis=0)
+    near = np.linalg.norm(pts[:, None] - pts[None], axis=2) < cluster_mm
+    group = -np.ones(len(pts), dtype=int)
+    for i in range(len(pts)):
+        if group[i] >= 0:
+            continue
+        group[i], stack = i, [i]
+        while stack:
+            j = stack.pop()
+            for k in np.flatnonzero(near[j] & (group < 0)):
+                group[k] = i
+                stack.append(k)
+    pad = pad_mm * np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]], dtype=float)
+    polys = []
+    for g in np.unique(group):
+        corners = (pts[group == g][:, None] + pad[None]).reshape(-1, 2)
+        hull = cv2.convexHull(corners.astype(np.float32)).reshape(-1, 2).astype(float)
+        polys.append(hull if signed_area(hull) > 0 else hull[::-1])
+    return polys
+
+
+def _rect(x0, y0, x1, y1):
+    return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dtype=float)
+
+
+def arena_walls(width, height, inset=0.0, thickness=ARENA_WALL_MM):
+    """4 rectangles along the outside of the arena, their inner face `inset` mm inside its edge."""
+    w, h, t, i = float(width), float(height), float(thickness), float(inset)
+    return [_rect(-t, -t, w + t, i), _rect(-t, h - i, w + t, h + t),
+            _rect(-t, -t, i, h + t), _rect(w - i, -t, w + t, h + t)]
 
 
 class State(Enum):
@@ -45,15 +117,21 @@ class Command:
 class RobotFSM:
     def __init__(self, world_map, goal, motion_controller=None,
                  waypoint_tolerance=20.0, goal_tolerance=30.0,
-                 planner="A*", local_nav=None, map_sensors=True, map_sensor_margin=MAP_SENSOR_MARGIN_MM):
+                 planner="A*", local_nav=None, map_sensors=True, map_sensor_margin=MAP_SENSOR_MARGIN_MM,
+                 arena_edges=True, remember_obstacles=True):
         """motion_controller(pose, target) -> (left_speed, right_speed).
 
         The external control module must be adapted to this callable signature.
         world_map is the result of vision.build_map(); goal=(x,y) in mm.
         map_sensors: give the map obstacles to the local navigation as virtual proximity readings
-        while it avoids (see MAP_SENSOR_MARGIN_MM).
+        while it avoids (see MAP_SENSOR_MARGIN_MM); with arena_edges, the edges of the arena too.
+        remember_obstacles: add the obstacles seen while avoiding to the map before replanning.
         """
-        self.world_map = world_map
+        self.base_map = world_map          # the map built by the vision (black obstacles only)
+        self.world_map = world_map         # base map + detected obstacles: used for planning
+        self.detected_obstacles = []       # polygons of the physical obstacles seen while avoiding
+        self.remember_obstacles = remember_obstacles and hasattr(world_map, "width_mm")
+        self._seen_points = []             # sensor points of the current avoidance
         self.goal = tuple(goal) if goal is not None else None
         self.motion_controller = (motion_controller if motion_controller is not None else MotionController())
         self.waypoint_tolerance = waypoint_tolerance
@@ -62,8 +140,10 @@ class RobotFSM:
         self.local_nav = local_nav if local_nav is not None else LocalNavigator()
         self.grown_obstacles = grow_obstacles(world_map)
         obstacles = getattr(world_map, "obstacles", [])
-        self.map_world = (World([grow_polygon(p, map_sensor_margin) for p in obstacles])
-                          if map_sensors and len(obstacles) else None)
+        virtual = [grow_polygon(p, map_sensor_margin) for p in obstacles] if map_sensors else []
+        if map_sensors and arena_edges and hasattr(world_map, "width_mm"):
+            virtual += arena_walls(world_map.width_mm, world_map.height_mm, inset=map_sensor_margin)
+        self.map_world = World(virtual) if virtual else None
         self.last_virtual_prox = None      # virtual readings of the last step (None when not used)
         self.global_nav = None
         self.state = State.INIT
@@ -81,6 +161,22 @@ class RobotFSM:
             return proximity
         self.last_virtual_prox = self.map_world.prox(pose[:3])
         return list(np.maximum(np.asarray(proximity, dtype=float), self.last_virtual_prox))
+
+    def _set_detected(self, detected):
+        """Planning map = map of the vision + the detected obstacles."""
+        self.detected_obstacles = list(detected)
+        base = self.base_map
+        self.world_map = Map(base.width_mm, base.height_mm, list(base.obstacles) + self.detected_obstacles)
+        self.grown_obstacles = grow_obstacles(self.world_map)
+
+    def _remember_seen_obstacles(self):
+        """Add the obstacles seen during the avoidance that just ended to the map. Returns how many."""
+        points = np.vstack(self._seen_points) if self._seen_points else np.empty((0, 2))
+        self._seen_points = []
+        new = obstacles_from_points(points)
+        if new:
+            self._set_detected(self.detected_obstacles + new)
+        return len(new)
 
     def _plan(self, pose):
         segments, start, goal = visibility_graph(
@@ -125,9 +221,14 @@ class RobotFSM:
             ground=ground,
         )
 
+        # While avoiding, remember where the (real) sensors see the obstacle
+        if self.remember_obstacles and getattr(local, "active", False):
+            self._seen_points.append(sensed_points(proximity, pose))
+
         # Kidnapping detected
         if getattr(local, "kidnapping_detected", False):
             self.state = State.KIDNAPPING
+            self._seen_points = []       # the pose jumps: these points no longer fit together
             return Command(state=self.state, reason="Kidnapping detected")
 
         # Kidnapping in progress
@@ -151,6 +252,7 @@ class RobotFSM:
         # Localization reset
         if localization_event == "reset":
             self.local_nav.reset()
+            self._seen_points = []
 
             if not self._plan(pose):
                 return Command(state=self.state, reason=self.reason)
@@ -164,12 +266,19 @@ class RobotFSM:
 
             return Command(state=State.GLOBAL, reason="Initial path computed")
 
-        # Local avoidance completed
+        # Local avoidance completed: add the obstacle seen to the map, then replan around it
         if local.finished:
-            if not self._plan(pose):
+            added = self._remember_seen_obstacles() if self.remember_obstacles else 0
+            if added and not self._plan(pose):
+                # The obstacle seen closes every way to the goal (or covers it): forget it, plan as before
+                self._set_detected(self.detected_obstacles[:-added])
+                added = 0
+            if not added and not self._plan(pose):
                 return Command(state=self.state, reason=self.reason)
 
-            return Command(state=State.GLOBAL, reason="Local navigation finished: path replanned")
+            reason = ("Local navigation finished: obstacle added to the map, path replanned" if added
+                      else "Local navigation finished: path replanned")
+            return Command(state=State.GLOBAL, reason=reason)
 
         # Local navigation overrides motion control
         if local.active:
