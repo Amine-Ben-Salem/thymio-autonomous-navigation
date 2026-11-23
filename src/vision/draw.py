@@ -25,7 +25,7 @@ def draw(frame, vision, pose=None, world_map=None, grown=None, path=None):
         sheet = np.array([[0, 0], [config.ARENA_W_MM, 0], [config.ARENA_W_MM, config.ARENA_H_MM],
                           [0, config.ARENA_H_MM]])
         cv2.polylines(img, [np.round(arena.to_image(sheet)).astype(np.int32)], True, (255, 200, 0), 2)
-        L = 0.12 * config.ARENA_W_MM  # axis length: 149 mm on the A3 arena
+        L = 0.12 * config.ARENA_W_MM  # axis length: 105 mm on the 6-A3 arena
         o, x, y = arena.to_image([[0, 0], [L, 0], [0, L]])
         cv2.arrowedLine(img, _pt(o), _pt(x), (0, 0, 255), 3)
         cv2.arrowedLine(img, _pt(o), _pt(y), (0, 200, 0), 3)
@@ -45,7 +45,7 @@ def draw(frame, vision, pose=None, world_map=None, grown=None, path=None):
 
         if pose is not None:
             x0, y0, th = pose
-            L = 0.085 * config.ARENA_W_MM  # heading arrow: 105 mm on the A3 arena
+            L = 0.085 * config.ARENA_W_MM  # heading arrow: 74 mm on the 6-A3 arena
             tip = (x0 + L * np.cos(th), y0 + L * np.sin(th))
             a, b = arena.to_image([(x0, y0), tip])
             cv2.circle(img, _pt(a), 6, (0, 255, 255), -1)

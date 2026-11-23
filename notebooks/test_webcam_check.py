@@ -22,14 +22,15 @@ def restore_config():
     config.use_default()
 
 
-@pytest.mark.parametrize("true_fov, height", [(69.0, 1100.0), (78.0, 1000.0), (60.0, 1400.0)])
+@pytest.mark.parametrize("true_fov, height", [(67.5, 1400.0), (78.0, 1150.0), (60.0, 1700.0)])
 @pytest.mark.parametrize("offset", [-10.0, 10.0])
 def test_fov_from_the_camera_height(true_fov, height, offset):
     """Image of a camera with `true_fov`; the vision assumes a fov 10 deg off: the estimated camera height is
     wrong, and the real height gives back the true field of view."""
     assumed = true_fov + offset
     config.HFOV_DEG = true_fov
-    img = synthetic.render(robot=(600, 300, 0.3), camera_centre=(620, 287, height), yaw_deg=3.0, tilt_deg=3.0)
+    img = synthetic.render(robot=(600, 300, 0.3), camera_centre=(config.ARENA_W_MM / 2, config.ARENA_H_MM / 2, height),
+                           yaw_deg=3.0, tilt_deg=3.0)
     config.HFOV_DEG = assumed
     v = Vision(StaticSource(img))
     v.setup(timeout=0.5)
