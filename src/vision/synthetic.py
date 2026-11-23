@@ -98,10 +98,14 @@ def _plate_to_world(x, y, theta, P_px):
                      [0, 0, 1]])
 
 
-def render(robot=None, goal=None, obstacles=(), camera_centre=(620, 287, 1000), yaw_deg=3.0,
+def render(robot=None, goal=None, obstacles=(), camera_centre=None, yaw_deg=3.0,
            tilt_deg=2.0, size=(config.FRAME_W, config.FRAME_H), light_gradient=0.0, shadow=None,
            hide_robot_fraction=0.0, obstacle_level=25, corner_turns=(0, 1, 2, 3)):
-    """Return a BGR image. robot = (x, y, theta) of the marker centre; goal = (x, y)."""
+    """Return a BGR image. robot = (x, y, theta) of the marker centre; goal = (x, y).
+    camera_centre: default 1.3 m above the middle of the arena (config.HFOV_DEG: the
+    ~0.84 m paper depth of the 6-A3 arena needs >= 1.15 m, plus room for tilt)."""
+    if camera_centre is None:
+        camera_centre = (config.ARENA_W_MM / 2, config.ARENA_H_MM / 2, 1300.0)
     rng = np.random.default_rng(0)
     robot_height = config.ROBOT_MARKER_HEIGHT_MM
     w, h = size

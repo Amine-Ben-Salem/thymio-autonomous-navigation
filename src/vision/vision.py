@@ -184,14 +184,14 @@ class MockVision:
         self._last_frame = -1
         self.status = {"reason": "mock"}
         self.t_capture = None
-        self.corners = np.array([[200.0, 120.0], [1040.0, 120.0], [1040.0, 450.0], [200.0, 450.0]])
+        self.corners = np.array([[150.0, 120.0], [720.0, 120.0], [720.0, 700.0], [150.0, 700.0]])
 
     def setup(self, timeout=10.0):
         pass
 
     def build_map(self):
-        obstacles = [np.array([[450.0, 200.0], [650.0, 200.0], [650.0, 380.0], [450.0, 380.0]]),
-                     np.array([[800.0, 300.0], [900.0, 250.0], [950.0, 400.0]])]
+        obstacles = [np.array([[300.0, 250.0], [500.0, 250.0], [500.0, 430.0], [300.0, 430.0]]),
+                     np.array([[520.0, 480.0], [620.0, 440.0], [650.0, 590.0]])]
         return Map(config.ARENA_W_MM, config.ARENA_H_MM, obstacles)
 
     def true_pose(self, t):
@@ -222,7 +222,7 @@ class MockVision:
                 float(wrap_angle(th + n[2] * np.radians(self.NOISE_DEG))))
 
     def get_goal(self):
-        return (1100.0, 500.0)
+        return (780.0, 740.0)
 
     def close(self):
         pass

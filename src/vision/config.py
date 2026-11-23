@@ -11,14 +11,29 @@ Conventions shared with the rest of the project:
 import numpy as np
 
 # --------------------------------------------------------------------------- arena
-# 6 A3 sheets (420 x 297 mm), landscape, taped in 2 rows x 3 columns: paper 1260 x 594 mm.
+# 6 A3 sheets (297 x 420 mm), PORTRAIT, taped in 3 columns x 2 rows: paper 891 x 840 mm,
+# nearly square (x along the 3 sheets, i.e. from marker 0 to marker 1). Before (until
+# 23 Nov): landscape, 3 x 2, paper 1260 x 594 mm.
 # The arena is the rectangle between the OUTER corners of the 4 corner markers. These
 # sit PAPER_MARGIN_MM in from the paper corners: ArUco needs a white border all round
 # the black square, so a marker must not touch the table. Once the sheets are taped,
 # measure the outer-corner distances with a tape (overlaps change them) and update.
-PAPER_MARGIN_MM = 10.0
-ARENA_W_MM = 3 * 420.0 - 2 * PAPER_MARGIN_MM   # 1240 mm, long edge  -> x
-ARENA_H_MM = 2 * 297.0 - 2 * PAPER_MARGIN_MM   # 574 mm,  short edge -> y
+#
+# Printed size. docs/markers_A4.pdf draws the markers at the *_DRAWN_MM sizes below, but
+# our sheet came out of the printer at 96 % (its 100 mm scale bar measures 96 mm) and was
+# not reprinted, so every printed length is PRINT_SCALE x the drawn one. The vision uses
+# the printed sizes (*_MM = PRINT_SCALE x *_DRAWN_MM). After a reprint at 100 %: set 1.0.
+PRINT_SCALE = 0.96
+PAPER_MARGIN_DRAWN_MM = 10.0
+CORNER_SIZE_DRAWN_MM = 40.0
+ROBOT_SIZE_DRAWN_MM = 50.0   # a bit larger: the heading comes from this marker alone
+GOAL_SIZE_DRAWN_MM = 40.0
+
+PAPER_MARGIN_MM = PRINT_SCALE * PAPER_MARGIN_DRAWN_MM   # 9.6 mm
+SHEETS_X, SHEETS_Y = 3, 2                      # sheets along x and along y
+SHEET_X_MM, SHEET_Y_MM = 297.0, 420.0          # one A3 sheet, portrait: short edge along x
+ARENA_W_MM = SHEETS_X * SHEET_X_MM - 2 * PAPER_MARGIN_MM   # 871.8 mm -> x
+ARENA_H_MM = SHEETS_Y * SHEET_Y_MM - 2 * PAPER_MARGIN_MM   # 820.8 mm -> y
 # Full A0-sized arena with the same markers (config.use_a0()): outer-corner distances.
 A0_W_MM, A0_H_MM = 1189.0, 841.0
 
@@ -42,11 +57,11 @@ CORNER_IDS = _corners(ARENA_W_MM, ARENA_H_MM)
 ROBOT_ID = 4
 GOAL_ID = 5
 
-# Side of the black square (measure the printed markers with a ruler and update).
-# At ~1 m the camera sees ~1.4 px/mm, so a 40 mm marker is ~55 px (~9 px per cell).
-CORNER_SIZE_MM = 40.0
-ROBOT_SIZE_MM = 50.0   # a bit larger: the heading comes from this marker alone
-GOAL_SIZE_MM = 40.0
+# Side of the black square AS PRINTED (see PRINT_SCALE; check one with a ruler).
+# At ~1 m the camera sees ~1.4 px/mm, so a 38 mm marker is ~54 px (~9 px per cell).
+CORNER_SIZE_MM = PRINT_SCALE * CORNER_SIZE_DRAWN_MM   # 38.4 mm
+ROBOT_SIZE_MM = PRINT_SCALE * ROBOT_SIZE_DRAWN_MM     # 48.0 mm
+GOAL_SIZE_MM = PRINT_SCALE * GOAL_SIZE_DRAWN_MM       # 38.4 mm
 
 # Height of the marker surface above the paper (measure on the real robot).
 ROBOT_MARKER_HEIGHT_MM = 60.0
@@ -60,8 +75,12 @@ MARKER_TO_AXLE_MM = np.array([0.0, 0.0])
 CAMERA_INDEX = 1          # AUKEY USB webcam (the laptop's own camera is 0); list them with webcam_check.py --list
 FRAME_W, FRAME_H = 1920, 1080
 # Horizontal field of view, used only to estimate the camera position for the
-# height (parallax) correction. iPhone 15 main camera ~ 26 mm equiv. -> ~69 deg.
-HFOV_DEG = 69.0
+# height (parallax) correction. AUKEY Stream Series PC-W1 (box: 1920x1080 30 fps MJPEG,
+# fixed focus 0.5-3 m, field of view >= 75 deg). Webcam FOVs are given on the diagonal:
+# tan(h/2) = tan(75/2) * 16 / sqrt(16^2 + 9^2)  ->  h = 67.5 deg horizontal, 41.2 deg
+# vertical. Measure it on the set-up (webcam_check.py --fov HEIGHT_MM) and update.
+# With 41 deg vertical, the 840 mm paper depth needs the camera >= 1.15 m high: ~1.3 m.
+HFOV_DEG = 67.5
 
 # --------------------------------------------------------------------------- pose checks
 # A detection is rejected (pose = None) if the marker, once mapped to mm,
