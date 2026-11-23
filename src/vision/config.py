@@ -16,9 +16,20 @@ import numpy as np
 # sit PAPER_MARGIN_MM in from the paper corners: ArUco needs a white border all round
 # the black square, so a marker must not touch the table. Once the sheets are taped,
 # measure the outer-corner distances with a tape (overlaps change them) and update.
-PAPER_MARGIN_MM = 10.0
-ARENA_W_MM = 3 * 420.0 - 2 * PAPER_MARGIN_MM   # 1240 mm, long edge  -> x
-ARENA_H_MM = 2 * 297.0 - 2 * PAPER_MARGIN_MM   # 574 mm,  short edge -> y
+#
+# Printed size. docs/markers_A4.pdf draws the markers at the *_DRAWN_MM sizes below, but
+# our sheet came out of the printer at 96 % (its 100 mm scale bar measures 96 mm) and was
+# not reprinted, so every printed length is PRINT_SCALE x the drawn one. The vision uses
+# the printed sizes (*_MM = PRINT_SCALE x *_DRAWN_MM). After a reprint at 100 %: set 1.0.
+PRINT_SCALE = 0.96
+PAPER_MARGIN_DRAWN_MM = 10.0
+CORNER_SIZE_DRAWN_MM = 40.0
+ROBOT_SIZE_DRAWN_MM = 50.0   # a bit larger: the heading comes from this marker alone
+GOAL_SIZE_DRAWN_MM = 40.0
+
+PAPER_MARGIN_MM = PRINT_SCALE * PAPER_MARGIN_DRAWN_MM   # 9.6 mm
+ARENA_W_MM = 3 * 420.0 - 2 * PAPER_MARGIN_MM   # 1240.8 mm, long edge  -> x
+ARENA_H_MM = 2 * 297.0 - 2 * PAPER_MARGIN_MM   # 574.8 mm,  short edge -> y
 # Full A0-sized arena with the same markers (config.use_a0()): outer-corner distances.
 A0_W_MM, A0_H_MM = 1189.0, 841.0
 
@@ -42,11 +53,11 @@ CORNER_IDS = _corners(ARENA_W_MM, ARENA_H_MM)
 ROBOT_ID = 4
 GOAL_ID = 5
 
-# Side of the black square (measure the printed markers with a ruler and update).
-# At ~1 m the camera sees ~1.4 px/mm, so a 40 mm marker is ~55 px (~9 px per cell).
-CORNER_SIZE_MM = 40.0
-ROBOT_SIZE_MM = 50.0   # a bit larger: the heading comes from this marker alone
-GOAL_SIZE_MM = 40.0
+# Side of the black square AS PRINTED (see PRINT_SCALE; check one with a ruler).
+# At ~1 m the camera sees ~1.4 px/mm, so a 38 mm marker is ~54 px (~9 px per cell).
+CORNER_SIZE_MM = PRINT_SCALE * CORNER_SIZE_DRAWN_MM   # 38.4 mm
+ROBOT_SIZE_MM = PRINT_SCALE * ROBOT_SIZE_DRAWN_MM     # 48.0 mm
+GOAL_SIZE_MM = PRINT_SCALE * GOAL_SIZE_DRAWN_MM       # 38.4 mm
 
 # Height of the marker surface above the paper (measure on the real robot).
 ROBOT_MARKER_HEIGHT_MM = 60.0

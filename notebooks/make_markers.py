@@ -6,11 +6,14 @@ All 6 markers on one A4 page, drawn with matplotlib on axes spanning exactly
 0-210 x 0-297, so one unit = one millimetre on the printed page.
 
 Corner markers (IDs 0-3): each is printed on a square piece with a white border
-of exactly config.PAPER_MARGIN_MM. Cut on the solid line and put any corner of
-the piece on a corner of the taped A3 paper, edges along the paper edges: the
-OUTER corner of the black square then sits PAPER_MARGIN_MM in from the paper
-corner, which is the arena corner (config.py). The rotation of the piece does
-not matter.
+of exactly config.PAPER_MARGIN_DRAWN_MM. Cut on the solid line and put any corner
+of the piece on a corner of the taped A3 paper, edges along the paper edges: the
+OUTER corner of the black square then sits that margin in from the paper corner,
+which is the arena corner (config.py). The rotation of the piece does not matter.
+
+The page draws the *_DRAWN_MM sizes (the design, at 100 %). What the vision uses
+is the size actually printed, config.*_SIZE_MM = PRINT_SCALE x drawn: if the
+scale bar does not measure 100 mm, set config.PRINT_SCALE, don't change this page.
 """
 
 import os
@@ -81,7 +84,7 @@ def scale_bar(ax):
 
 def main():
     out = os.path.join(os.path.dirname(__file__), "..", "docs", "markers_A4.pdf")
-    m, s = config.PAPER_MARGIN_MM, config.CORNER_SIZE_MM
+    m, s = config.PAPER_MARGIN_DRAWN_MM, config.CORNER_SIZE_DRAWN_MM
     names = {0: "bottom-left (ORIGIN)", 1: "bottom-right", 2: "top-right", 3: "top-left"}
     spots = {0: (55, 238), 1: (155, 238), 2: (155, 162), 3: (55, 162)}
     with PdfPages(out, metadata={"Title": "G17 ArUco markers (DICT_4X4_50)"}) as pdf:
@@ -96,13 +99,14 @@ def main():
             draw_marker(ax, mid, s, *spots[mid], m, f"ID {mid}  -  corner {name}",
                         [f"black square {s:.0f} mm, white border {m:.0f} mm"], exact_cut=True)
 
-        quiet = config.ROBOT_SIZE_MM / 6.0 * 1.2  # white margin of at least one cell, needed by the detector
-        draw_marker(ax, config.ROBOT_ID, config.ROBOT_SIZE_MM, 55, 62, quiet, f"ID {config.ROBOT_ID}  -  ROBOT",
-                    [f"black square {config.ROBOT_SIZE_MM:.0f} mm, on a flat rigid card on the Thymio",
+        rs, gs = config.ROBOT_SIZE_DRAWN_MM, config.GOAL_SIZE_DRAWN_MM
+        quiet = rs / 6.0 * 1.2  # white margin of at least one cell, needed by the detector
+        draw_marker(ax, config.ROBOT_ID, rs, 55, 62, quiet, f"ID {config.ROBOT_ID}  -  ROBOT",
+                    [f"black square {rs:.0f} mm, on a flat rigid card on the Thymio",
                      "centre above the midpoint between the wheels, top edge to the front"], front_arrow=True)
-        quiet = config.GOAL_SIZE_MM / 6.0 * 1.2
-        draw_marker(ax, config.GOAL_ID, config.GOAL_SIZE_MM, 155, 62, quiet, f"ID {config.GOAL_ID}  -  GOAL",
-                    [f"black square {config.GOAL_SIZE_MM:.0f} mm, flat on the paper, centre = goal",
+        quiet = gs / 6.0 * 1.2
+        draw_marker(ax, config.GOAL_ID, gs, 155, 62, quiet, f"ID {config.GOAL_ID}  -  GOAL",
+                    [f"black square {gs:.0f} mm, flat on the paper, centre = goal",
                      "cut on the dashed line"])
         scale_bar(ax)
         pdf.savefig(fig)
