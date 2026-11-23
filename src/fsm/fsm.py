@@ -9,10 +9,17 @@ path is computed on the map of the start, which does not know them: if an obstac
 of the path, the replanned path goes through it again, and the robot goes back and forth behind it
 (simulation: 17 replans in 5 min). With it, the replanned path takes another passage. The obstacle is
 known only where the sensors saw it (~10 cm range): the polygon is the convex hull of the points seen.
+
+The points of every avoidance are kept, and the obstacles are rebuilt from all of them: when the robot
+meets an obstacle again, the new points complete it instead of adding a second, overlapping polygon (seen
+on the robot with a bottle). Only reliable points are kept: strong readings (the obstacle is close, where
+the reading/distance curve is steep and the ~24 deg beam gives a small side error) and a reliable pose
+(small uncertainty of the filter, robot not turning fast).
 """
+import json
 from dataclasses import dataclass
 from enum import Enum, auto
-from math import dist
+from math import dist, pi
 from typing import Callable, Optional
 
 import cv2
@@ -42,12 +49,23 @@ DETECTED_CLUSTER_MM = 100.0
 DETECTED_PAD_MM = 10.0
 DETECTED_GRID_MM = 5.0         # points are merged on this grid (the same wall is seen at every step)
 
+# Which points are kept. 1200 ~ 100 mm with the sensor model: it drops the weakest readings (1000-1200,
+# 100-120 mm), where the reading/distance curve is flattest (a small change of reading is centimetres) and
+# the ~24 deg beam moves a point sideways the most (up to ~2.5 cm). Not higher: the wall following keeps
+# ~1800 (wall_setpoint), and in simulation a small box (110 mm) placed on a waypoint was then only partly
+# known and brushed (clearance with 0 / 1200 / 1500 / 1800: 21 / 14 / -1 / -4 mm). To tune on the robot
+# with notebooks/replay_fsm.py --min-reading.
+POINT_MIN_READING = 1200.0
+POINT_MAX_STD_MM = 10.0        # filter uncertainty (x, y) above which the pose is not trusted
+POINT_MAX_TURN_RATE = 0.8      # rad/s: faster, a small heading error moves the points (pivot: ~0.45)
 
-def sensed_points(proximity, pose):
-    """(N, 2) world points (mm) of the surfaces seen by the proximity sensors (readings > 0), from the
-    sensor poses and the reading/distance model of the local navigation."""
-    d = prox_to_distance(np.asarray(proximity, dtype=float)[:len(SENSOR_POSES)])
-    ok = np.isfinite(d)
+
+def sensed_points(proximity, pose, min_reading=0.0):
+    """(N, 2) world points (mm) of the surfaces seen by the proximity sensors (readings > 0, and at least
+    min_reading), from the sensor poses and the reading/distance model of the local navigation."""
+    v = np.asarray(proximity, dtype=float)[:len(SENSOR_POSES)]
+    d = prox_to_distance(v)
+    ok = np.isfinite(d) & (v >= min_reading)
     if pose is None or not ok.any():
         return np.empty((0, 2))
     x, y, th = map(float, pose[:3])
@@ -85,6 +103,28 @@ def obstacles_from_points(points, cluster_mm=DETECTED_CLUSTER_MM, pad_mm=DETECTE
     return polys
 
 
+# Extra columns of the PoseTracker log in main.py: the inputs of the FSM besides the filtered pose, so that
+# a run can be replayed offline (notebooks/replay_fsm.py).
+SENSOR_FIELDS = [f"prox_{i}" for i in range(7)] + ["ground_0", "ground_1", "fsm_dt"]
+
+
+def save_map(path, world_map, goal):
+    """The map and the goal of a run, next to its log, to replay the FSM (notebooks/replay_fsm.py)."""
+    data = {"width_mm": float(world_map.width_mm), "height_mm": float(world_map.height_mm),
+            "obstacles": [np.asarray(p, dtype=float).tolist() for p in world_map.obstacles],
+            "goal": [float(goal[0]), float(goal[1])]}
+    with open(path, "w") as fp:
+        json.dump(data, fp, indent=1)
+
+
+def load_map(path):
+    """(Map, goal) saved by save_map."""
+    with open(path) as fp:
+        data = json.load(fp)
+    return (Map(data["width_mm"], data["height_mm"], [np.array(p, dtype=float) for p in data["obstacles"]]),
+            tuple(data["goal"]))
+
+
 def _rect(x0, y0, x1, y1):
     return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dtype=float)
 
@@ -118,20 +158,27 @@ class RobotFSM:
     def __init__(self, world_map, goal, motion_controller=None,
                  waypoint_tolerance=20.0, goal_tolerance=30.0,
                  planner="A*", local_nav=None, map_sensors=True, map_sensor_margin=MAP_SENSOR_MARGIN_MM,
-                 arena_edges=True, remember_obstacles=True):
+                 arena_edges=True, remember_obstacles=True, point_min_reading=POINT_MIN_READING,
+                 point_max_std=POINT_MAX_STD_MM, point_max_turn_rate=POINT_MAX_TURN_RATE):
         """motion_controller(pose, target) -> (left_speed, right_speed).
 
         The external control module must be adapted to this callable signature.
         world_map is the result of vision.build_map(); goal=(x,y) in mm.
         map_sensors: give the map obstacles to the local navigation as virtual proximity readings
         while it avoids (see MAP_SENSOR_MARGIN_MM); with arena_edges, the edges of the arena too.
-        remember_obstacles: add the obstacles seen while avoiding to the map before replanning.
+        remember_obstacles: add the obstacles seen while avoiding to the map before replanning, from the
+        points kept by point_min_reading, point_max_std and point_max_turn_rate (see POINT_MIN_READING).
         """
         self.base_map = world_map          # the map built by the vision (black obstacles only)
         self.world_map = world_map         # base map + detected obstacles: used for planning
         self.detected_obstacles = []       # polygons of the physical obstacles seen while avoiding
+        self.detected_points = np.empty((0, 2))  # all the points kept so far: the polygons are built from them
         self.remember_obstacles = remember_obstacles and hasattr(world_map, "width_mm")
+        self.point_min_reading = point_min_reading
+        self.point_max_std = point_max_std
+        self.point_max_turn_rate = point_max_turn_rate
         self._seen_points = []             # sensor points of the current avoidance
+        self._last_pose = None             # pose of the previous step, for the turn rate
         self.goal = tuple(goal) if goal is not None else None
         self.motion_controller = (motion_controller if motion_controller is not None else MotionController())
         self.waypoint_tolerance = waypoint_tolerance
@@ -170,13 +217,26 @@ class RobotFSM:
         self.grown_obstacles = grow_obstacles(self.world_map)
 
     def _remember_seen_obstacles(self):
-        """Add the obstacles seen during the avoidance that just ended to the map. Returns how many."""
-        points = np.vstack(self._seen_points) if self._seen_points else np.empty((0, 2))
+        """Add the points of the avoidance that just ended to those already kept, and rebuild the detected
+        obstacles from all of them: points of an obstacle already known complete it (one polygon), points
+        elsewhere make a new one. Returns True if the map changed."""
+        new = np.vstack(self._seen_points) if self._seen_points else np.empty((0, 2))
         self._seen_points = []
-        new = obstacles_from_points(points)
-        if new:
-            self._set_detected(self.detected_obstacles + new)
-        return len(new)
+        if len(new) == 0:
+            return False
+        self.detected_points = np.vstack([self.detected_points, new])
+        self._set_detected(obstacles_from_points(self.detected_points))
+        return True
+
+    def _pose_reliable(self, pose, pose_std, dt):
+        """The pose can place sensor points: small filter uncertainty and not turning fast."""
+        if pose_std is not None and max(pose_std[0], pose_std[1]) > self.point_max_std:
+            return False
+        last, self._last_pose = self._last_pose, tuple(pose[:3])
+        if last is None or not dt or dt <= 0:
+            return True
+        turn = abs((pose[2] - last[2] + pi) % (2 * pi) - pi)
+        return turn / dt <= self.point_max_turn_rate
 
     def _plan(self, pose):
         segments, start, goal = visibility_graph(
@@ -192,10 +252,12 @@ class RobotFSM:
         self.state = State.GLOBAL
         return True
         
-    def step(self, pose, proximity, dt, localization_event=None, ground=None):
+    def step(self, pose, proximity, dt, localization_event=None, ground=None, pose_std=None):
         """Update FSM using filtered pose and proximity sensors.
 
         ground: prox.ground.delta (2 values) for the kidnapping detection of the local navigation.
+        pose_std: standard deviations of the filtered pose (PoseTracker.std), to keep only the sensor points
+        placed with a reliable pose (None: not checked).
         """
 
         if self.state in (State.ERROR, State.GOAL):
@@ -221,14 +283,16 @@ class RobotFSM:
             ground=ground,
         )
 
-        # While avoiding, remember where the (real) sensors see the obstacle
-        if self.remember_obstacles and getattr(local, "active", False):
-            self._seen_points.append(sensed_points(proximity, pose))
+        # While avoiding, remember where the (real) sensors see the obstacle: strong readings, reliable pose
+        if self.remember_obstacles:
+            reliable = self._pose_reliable(pose, pose_std, dt)
+            if getattr(local, "active", False) and reliable:
+                self._seen_points.append(sensed_points(proximity, pose, self.point_min_reading))
 
         # Kidnapping detected
         if getattr(local, "kidnapping_detected", False):
             self.state = State.KIDNAPPING
-            self._seen_points = []       # the pose jumps: these points no longer fit together
+            self._seen_points, self._last_pose = [], None   # the pose jumps: these points no longer fit
             return Command(state=self.state, reason="Kidnapping detected")
 
         # Kidnapping in progress
@@ -252,7 +316,7 @@ class RobotFSM:
         # Localization reset
         if localization_event == "reset":
             self.local_nav.reset()
-            self._seen_points = []
+            self._seen_points, self._last_pose = [], None
 
             if not self._plan(pose):
                 return Command(state=self.state, reason=self.reason)
@@ -268,11 +332,13 @@ class RobotFSM:
 
         # Local avoidance completed: add the obstacle seen to the map, then replan around it
         if local.finished:
-            added = self._remember_seen_obstacles() if self.remember_obstacles else 0
+            before = self.detected_points
+            added = self._remember_seen_obstacles() if self.remember_obstacles else False
             if added and not self._plan(pose):
-                # The obstacle seen closes every way to the goal (or covers it): forget it, plan as before
-                self._set_detected(self.detected_obstacles[:-added])
-                added = 0
+                # The obstacle seen closes every way to the goal (or covers it): forget these points
+                self.detected_points = before
+                self._set_detected(obstacles_from_points(before))
+                added = False
             if not added and not self._plan(pose):
                 return Command(state=self.state, reason=self.reason)
 

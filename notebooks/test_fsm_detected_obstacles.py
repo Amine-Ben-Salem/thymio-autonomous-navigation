@@ -131,3 +131,73 @@ def test_start_next_to_an_obstacle_does_not_cut_through_it():
         segments, S, G = visibility_graph(Map(*ARENA, [obstacle]), start[:2], goal)
     from_start = [b if a == S else a for a, b in segments if S in (a, b)]
     assert from_start and not any(segment_enters(S, q, obstacle) for q in from_start)
+
+
+# ------------------------------------------------------------------ robustness of the detected obstacles
+def test_two_avoidances_of_the_same_obstacle_give_one_polygon():
+    """Seen on the robot with a bottle: a second avoidance of the same obstacle added a second, overlapping
+    polygon. Its points now complete the first one."""
+    fsm = RobotFSM(Map(*ARENA, []), (900, 600))
+    side_a = np.c_[np.full(8, 400.0), np.linspace(300, 370, 8)]          # left face, first avoidance
+    side_b = np.c_[np.linspace(400, 470, 8), np.full(8, 370.0)]          # top face, second avoidance
+    fsm._seen_points = [side_a]
+    assert fsm._remember_seen_obstacles() and len(fsm.detected_obstacles) == 1
+    fsm._seen_points = [side_b]
+    assert fsm._remember_seen_obstacles() and len(fsm.detected_obstacles) == 1
+    poly = fsm.detected_obstacles[0]
+    assert poly[:, 0].max() > 470 and poly[:, 1].min() < 300                 # covers both faces
+    far = np.c_[np.full(5, 800.0), np.linspace(100, 140, 5)]
+    fsm._seen_points = [far]
+    fsm._remember_seen_obstacles()
+    assert len(fsm.detected_obstacles) == 2                                   # another obstacle: its own
+
+
+def test_weak_readings_give_no_point():
+    pose = (0.0, 0.0, 0.0)
+    prox = [0, 0, 1100, 0, 0, 0, 0]                                           # ~105 mm: weak, imprecise
+    assert len(sensed_points(prox, pose)) == 1 and len(sensed_points(prox, pose, 1200)) == 0
+    assert len(sensed_points([0, 0, 2500, 0, 0, 0, 0], pose, 1200)) == 1      # ~60 mm: kept
+
+
+def test_points_only_with_a_reliable_pose():
+    fsm = RobotFSM(Map(*ARENA, []), (900, 600))
+    assert fsm._pose_reliable((100, 100, 0.0), (3, 3, 0.02), 0.1)
+    assert not fsm._pose_reliable((100, 100, 0.0), (25, 25, 0.1), 0.1)       # filter unsure (camera hidden)
+    assert fsm._pose_reliable((100, 100, 0.04), (3, 3, 0.02), 0.1)           # 0.4 rad/s: kept
+    assert not fsm._pose_reliable((100, 100, 0.20), (3, 3, 0.02), 0.1)      # 1.6 rad/s: turning fast
+
+
+def test_logged_run_replays_to_the_same_obstacles(tmp_path):
+    """main.py logs the inputs of the FSM (SENSOR_FIELDS) and saves the map: replay_fsm.py then finds the
+    same detected obstacles as on the (simulated) robot."""
+    sys.path.insert(0, os.path.dirname(__file__))
+    import replay_fsm
+    from src.filtering import Calibration, PoseTracker
+    from src.fsm import SENSOR_FIELDS, save_map
+
+    sc = CLOSED
+    world_map, goal = Map(*ARENA, sc["black"]), sc["goal"]
+    log = str(tmp_path / "fsm_test.csv")
+    save_map(log.replace(".csv", "_map.json"), world_map, goal)
+    calib = Calibration(speed_factor=0.35164, wheelbase_mm=94.61, motor_speed_var=9.0)
+    fsm, phys = RobotFSM(world_map, goal), World(sc["physical"])
+    true, t, dt, left, right = tuple(sc["start"]), 0.0, 0.1, 0.0, 0.0
+    with warnings.catch_warnings(), PoseTracker(calib, camera_extra_delay=0.0, log_path=log,
+                                                  extra_fields=SENSOR_FIELDS) as tracker:
+        warnings.simplefilter("ignore")
+        while t < 150:
+            prox = list(phys.prox(true))
+            pose = tracker.update(left, right, true, t=t, t_camera=t, extra=[*prox, None, None, dt])
+            cmd = fsm.step(pose, prox, dt, tracker.last_event, None, pose_std=tracker.std)
+            if cmd.state in (State.GOAL, State.ERROR):
+                break
+            left, right = cmd.left, cmd.right
+            true = move(true, left, right, dt)
+            t += dt
+    assert cmd.state == State.GOAL and len(fsm.detected_obstacles) >= 1
+
+    rows, m, g = replay_fsm.load_run(log)
+    again, _ = replay_fsm.replay(rows, m, g)
+    assert len(again.detected_obstacles) == len(fsm.detected_obstacles)
+    for a, b in zip(again.detected_obstacles, fsm.detected_obstacles):
+        assert np.allclose(a, b)

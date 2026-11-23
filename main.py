@@ -2,7 +2,7 @@ import asyncio
 import time
 
 from src.filtering import PoseTracker, load_calibration, new_log_path
-from src.fsm import RobotFSM, State
+from src.fsm import SENSOR_FIELDS, RobotFSM, State, save_map
 from src.live_view import LiveView
 from src.robot import connect, disconnect, set_motors
 from src.vision import Vision, grow_obstacles
@@ -56,9 +56,12 @@ async def main():
         client, node = await connect()
 
         # Initialize the Kalman filter and odometry. Every iteration is written to
-        # data/tracker_logs/fsm_<date>_<time>.csv (replay it with notebooks/tune_filter.py).
+        # data/tracker_logs/fsm_<date>_<time>.csv with the sensors, and the map and the goal to
+        # fsm_<date>_<time>_map.json: replay the filter with notebooks/tune_filter.py, the FSM (obstacles
+        # detected while avoiding) with notebooks/replay_fsm.py.
         calibration = load_calibration(thymio_name=node.props["name"])
-        tracker = PoseTracker(calibration, log_path=new_log_path("fsm"))
+        tracker = PoseTracker(calibration, log_path=new_log_path("fsm"), extra_fields=SENSOR_FIELDS)
+        save_map(tracker.log_path.replace(".csv", "_map.json"), world_map, goal)
         print(f"Log: {tracker.log_path}")
         left, right = 0, 0
 
@@ -93,6 +96,7 @@ async def main():
                 t_camera=vision.t_capture
                 if camera_pose is not None else None,
                 targets=(left, right),      # commands sent at the previous iteration
+                extra=[*proximity, *ground, dt],      # SENSOR_FIELDS: to replay the FSM
             )
 
             # Update FSM using the filtered pose.
@@ -103,6 +107,7 @@ async def main():
                 dt=dt,
                 localization_event=tracker.last_event,
                 ground=ground,
+                pose_std=tracker.std,       # sensor points are kept only with a reliable pose
             )
 
             # Apply motor commands.
