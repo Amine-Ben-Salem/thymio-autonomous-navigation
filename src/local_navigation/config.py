@@ -50,7 +50,7 @@ class LocalNavConfig:
     # reachable), or we went once around the obstacle. Report it: the caller skips that waypoint.
     # (A reachable target keeps getting closer until the leave rule fires.)
     target_blocked_radius: float = 250.0   # mm
-    target_passed_margin: float = 40.0     # mm the distance must grow again above its minimum
+    target_passed_margin: float = 30.0     # mm the distance must grow again above its minimum
     max_lap_angle: float = 6.0             # rad of heading change while avoiding (~ one lap)
     # Without a pose (reactive mode, robot tested alone): leave after this long with nothing seen.
     clear_time: float = 1.0          # s
@@ -58,7 +58,7 @@ class LocalNavConfig:
     max_avoid_time: float = 90.0     # s
 
     # --- Side choice -----------------------------------------------------------------------------
-    w_sensor_side: float = 1.0       # weight of "which side the obstacle is on" in the sensors
+    w_sensor_side: float = 1.2       # weight of "which side the obstacle is on" in the sensors
     w_bearing_side: float = 0.5      # weight of "which side the target is on"
     side_memory_mm: float = 200.0    # re-entering within this distance of the last exit keeps the side
     side_memory_s: float = 4.0       # same, in time, when there is no pose

@@ -57,7 +57,7 @@ async def run_trial(number, vision, client, node, view, world_map, goal, calibra
     tracker = PoseTracker(calibration, log_path=new_log_path("fsm"), extra_fields=SENSOR_FIELDS)
     save_map(tracker.log_path.replace(".csv", "_map.json"), world_map, goal)
     fsm = RobotFSM(world_map=world_map, goal=goal)
-    fsm.add_known_points(known_points)
+    #fsm.add_known_points(known_points)
     view.start_trial(fsm, number)
     print(f"Trial {number}: goal {tuple(round(v) for v in goal)}, log {tracker.log_path}", flush=True)
     left, right, result, last_line = 0, 0, "stopped", None

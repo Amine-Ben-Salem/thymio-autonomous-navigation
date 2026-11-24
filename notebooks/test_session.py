@@ -130,7 +130,8 @@ def test_whole_session_with_the_buttons(session):
 
     asyncio.run(asyncio.wait_for(both(), 120))
     assert seen["trial 1"].startswith("goal")
-    assert seen["kept"] >= 1 and seen["known at start"] >= 1      # the box, kept for the retry
+    assert seen["kept"] >= 1                     # the box was detected in trial 1 (sent to the map during the trial)
+    assert seen["known at start"] == 0           # main.py does not carry it to the next trial (add_known_points off)
     assert seen["trial 2"].startswith("stopped")
     assert seen["motors after stop"] == [0, 0]
     assert disconnected and robot.targets == [0, 0]

@@ -78,6 +78,14 @@ DETECTED_MARGIN_MM = 10.0
 # long way round.
 BLOCKED_TARGET_MM = 80.0
 
+# A filter reset ("reset": the camera disagreed with the odometry 3 times in a row) is treated as a kidnapping
+# (avoidance cancelled, path replanned) only if the filtered pose jumps by more than this. On the robot (24 Nov)
+# a bottle touched while avoiding turned the robot by ~15 deg: the filter reset on the camera (right), and the
+# FSM, which replanned on every reset, cancelled the avoidance twice: the robot turned back into the bottle and
+# then made a half-turn. A robot picked up and put down elsewhere is also caught by the ground sensors.
+RESET_REPLAN_MM = 100.0
+RESET_REPLAN_DEG = 45.0
+
 
 def grow_detected(polys, margin=DETECTED_MARGIN_MM):
     from ..vision import config
@@ -224,6 +232,7 @@ class RobotFSM:
         self.resume_path = resume_path
         self._seen_points = []             # sensor points of the current avoidance
         self._last_pose = None             # pose of the previous step, for the turn rate
+        self._prev_pose = None             # pose of the previous step, for the jump at a filter reset
         self.goal = tuple(goal) if goal is not None else None
         self.motion_controller = (motion_controller if motion_controller is not None else MotionController())
         self.waypoint_tolerance = waypoint_tolerance
@@ -295,6 +304,14 @@ class RobotFSM:
                 return [start] + rest[k:]
         return None
 
+    @staticmethod
+    def _pose_jumped(before, after):
+        """The filtered pose jumped (filter reset after a kidnapping), rather than being corrected a little."""
+        if before is None:
+            return True
+        turn = abs((after[2] - before[2] + pi) % (2 * pi) - pi)
+        return dist(before[:2], after[:2]) > RESET_REPLAN_MM or turn > np.radians(RESET_REPLAN_DEG)
+
     def add_known_points(self, points):
         """Points of obstacles detected before (e.g. in the previous trials of main.py): their obstacles are
         on the map from the start."""
@@ -356,6 +373,7 @@ class RobotFSM:
 
         if pose is None:
             return Command(state=self.state, reason="Waiting for filtered pose")
+        prev_pose, self._prev_pose = self._prev_pose, tuple(pose[:3])
 
         # Get current target
         target = self.global_nav.get_target(pose[:2]) if self.global_nav is not None else self.goal
@@ -401,8 +419,9 @@ class RobotFSM:
             self.state = State.GOAL
             return Command(state=self.state, reason="Goal reached")
 
-        # Localization reset
-        if localization_event == "reset":
+        # Localization reset: a kidnapping only if the pose really jumped (RESET_REPLAN_MM); a small correction
+        # (robot turned by an obstacle it touched) must not cancel the avoidance
+        if localization_event == "reset" and self._pose_jumped(prev_pose, pose):
             self.local_nav.reset()
             self._seen_points, self._last_pose = [], None
 

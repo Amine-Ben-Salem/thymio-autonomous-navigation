@@ -292,3 +292,39 @@ def test_old_path_resumed_when_still_free():
     assert fsm._resume_path((350.0, 250.0, 0.0)) == [(350.0, 250.0), (900.0, 100.0)]   # shortcut to the goal
     fsm._set_detected([box(700, 200, 60, 60)])                                # now on the last segment
     assert fsm._resume_path((350.0, 250.0, 0.0)) is None                      # replan
+
+
+# ------------------------------------------------------------------ filter reset during an avoidance (24 Nov)
+def _avoiding_fsm():
+    """FSM in the middle of an avoidance: box on the straight path."""
+    fsm, phys = RobotFSM(Map(*ARENA, []), (900, 350)), World([box(500, 350, 120, 120)])
+    pose = (100.0, 350.0, 0.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for _ in range(400):
+            cmd = fsm.step(pose, list(phys.prox(pose)), 0.1)
+            if fsm.local_nav.active:
+                break
+            pose = move(pose, cmd.left, cmd.right, 0.1)
+    assert fsm.local_nav.active
+    return fsm, phys, pose
+
+
+def test_small_filter_reset_does_not_cancel_the_avoidance():
+    """On the robot the bottle turned the robot by ~15 deg, the filter reset on the camera, and the FSM cancelled
+    the avoidance (half-turn). A correction of 2 cm and 15 deg is not a kidnapping."""
+    fsm, phys, pose = _avoiding_fsm()
+    corrected = (pose[0] + 20.0, pose[1], pose[2] + np.radians(15))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        cmd = fsm.step(corrected, list(phys.prox(corrected)), 0.1, localization_event="reset")
+    assert "Localization reset" not in cmd.reason and fsm.local_nav.active
+
+
+def test_filter_reset_after_a_real_jump_replans():
+    fsm, phys, pose = _avoiding_fsm()
+    moved = (pose[0] - 250.0, pose[1] + 200.0, pose[2])           # put down elsewhere
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        cmd = fsm.step(moved, list(phys.prox(moved)), 0.1, localization_event="reset")
+    assert cmd.reason == "Localization reset: path replanned" and not fsm.local_nav.active
