@@ -328,3 +328,18 @@ def test_filter_reset_after_a_real_jump_replans():
         warnings.simplefilter("ignore")
         cmd = fsm.step(moved, list(phys.prox(moved)), 0.1, localization_event="reset")
     assert cmd.reason == "Localization reset: path replanned" and not fsm.local_nav.active
+
+
+def test_ir_readings_ignored_while_the_robot_is_lifted():
+    """24 Nov: the first iteration read the IR sensors from while the robot was held (ground sensors 0):
+    the FSM started an avoidance and put two obstacles that did not exist on the map."""
+    held = [3439, 0, 4377, 3272, 2455, 3158, 0]
+    states = {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for name, ground in (("lifted", [0, 0]), ("on the floor", [800, 790])):
+            fsm = RobotFSM(Map(*ARENA, []), (900, 350))
+            states[name] = [fsm.step((100, 350, 0.0), held, 0.1, ground=ground).state for _ in range(3)]
+            states[name + " points"] = sum(len(p) for p in fsm._seen_points)
+    assert State.LOCAL in states["on the floor"] and states["on the floor points"] > 0   # an obstacle, on the floor
+    assert State.LOCAL not in states["lifted"] and states["lifted points"] == 0

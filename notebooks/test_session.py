@@ -19,7 +19,8 @@ import main  # noqa: E402
 from src.filtering import Calibration  # noqa: E402
 from src.live_view import LiveView  # noqa: E402
 from src.local_navigation.simulation import World, box  # noqa: E402
-from src.local_navigation.test_local_navigation import FakeThymio  # noqa: E402
+from src.local_navigation.test_local_navigation import FLOOR, FakeThymio  # noqa: E402
+from src.robot import track_updates  # noqa: E402
 from src.vision import Map, config  # noqa: E402
 
 ARENA = (1000.0, 700.0)
@@ -28,6 +29,27 @@ BOX = box(500, 350, 120, 120)                    # physical, unknown to the map
 
 
 class Robot(FakeThymio):
+    """Also sends its variables like tdmclient (counted to notice a lost link). frozen: the sensors no longer
+    update; hung: the motor commands are never acknowledged (the two faults of 24 Nov)."""
+
+    def __init__(self, *args, **kwargs):
+        self.listeners, self.frozen, self.hung = [], False, False
+        super().__init__(*args, **kwargs)
+
+    def add_variables_changed_listener(self, listener):
+        self.listeners.append(listener)
+
+    def _sense(self):
+        if not self.frozen:
+            super()._sense()
+            for listener in self.listeners:
+                listener(self, {})
+
+    async def set_variables(self, values):
+        if self.hung:
+            await asyncio.sleep(3600)
+        await super().set_variables(values)
+
     async def sleep(self, duration):              # the fake robot moves; let the other tasks run too
         await super().sleep(duration)
         await asyncio.sleep(0)
@@ -65,6 +87,7 @@ def session(monkeypatch, tmp_path):
     disconnected = []
 
     async def connect():
+        track_updates(robot)
         return robot, robot
 
     async def disconnect(node):
@@ -162,3 +185,63 @@ def test_window_draws_the_buttons_and_the_mouse_clicks_them():
     action, x0, y0, x1, y1 = next(b for b in view._buttons if b[0] == "start")
     view._on_mouse(4, (x0 + x1) // 2, (y0 + y1) // 2, 0, None)        # 4 = cv2.EVENT_LBUTTONUP
     assert view.poll_action() == "start"
+
+
+def run_main(user):
+    async def both():
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            await asyncio.gather(main.main(), user())
+
+    asyncio.run(asyncio.wait_for(both(), 120))
+
+
+async def start_trial(view):
+    await until(lambda: view.phase == "map")
+    view.push("map")
+    await until(lambda: view.phase == "place")
+    view.push("start")
+    await until(lambda: view.phase == "running")
+
+
+@pytest.mark.parametrize("fault, why", [("frozen", "no sensor values"), ("hung", "not acknowledged")])
+def test_lost_link_ends_the_trial(session, fault, why):
+    """24 Nov: the sensor values froze and a motor command hung for 166 s; the robot stood still in "LOCAL"."""
+    robot, views, tmp_path, disconnected = session
+    seen = {}
+
+    async def user():
+        await until(lambda: views)
+        view = views[0]
+        await start_trial(view)
+        await until(lambda: robot.clock > 2.0)
+        setattr(robot, fault, True)
+        await until(lambda: view.phase == "done", timeout=20)
+        seen["info"], seen["message"] = view.trial_info, view.message
+        view.push("quit")
+
+    run_main(user)
+    assert seen["info"].startswith("link lost") and why in seen["info"]
+    assert "Thymio link lost" in seen["message"]
+
+
+def test_old_sensor_values_are_not_used_at_the_start(session):
+    """The values read before the trial (here: an obstacle right in front) are replaced by fresh ones first."""
+    robot, views, tmp_path, disconnected = session
+    seen = {}
+
+    async def user():
+        await until(lambda: views)
+        view = views[0]
+        robot.frozen = True
+        robot.v.prox.horizontal = [3439, 0, 4377, 3272, 2455, 3158, 0]
+        robot.v.prox.ground.delta = list(FLOOR)
+        robot.frozen = False                         # fresh values come with the next message
+        await start_trial(view)
+        await until(lambda: view.phase == "done")
+        seen["info"], seen["detected"] = view.trial_info, [np.asarray(o) for o in view.detected]
+        view.push("quit")
+
+    run_main(user)
+    assert seen["info"].startswith("goal")
+    assert seen["detected"] and all(o[:, 0].min() > 300 for o in seen["detected"])   # only the box at x = 500

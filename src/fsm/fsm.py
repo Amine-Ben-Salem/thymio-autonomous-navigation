@@ -304,6 +304,13 @@ class RobotFSM:
                 return [start] + rest[k:]
         return None
 
+    def _lifted(self, ground):
+        """Neither ground sensor sees the floor (same threshold as the kidnapping detection)."""
+        if ground is None:
+            return False
+        threshold = getattr(getattr(self.local_nav, "cfg", None), "ground_threshold", 50.0)
+        return bool(np.all(np.asarray(ground, dtype=float) < threshold))
+
     @staticmethod
     def _pose_jumped(before, after):
         """The filtered pose jumped (filter reset after a kidnapping), rather than being corrected a little."""
@@ -374,6 +381,12 @@ class RobotFSM:
         if pose is None:
             return Command(state=self.state, reason="Waiting for filtered pose")
         prev_pose, self._prev_pose = self._prev_pose, tuple(pose[:3])
+
+        # Robot in the air (held, or being put down): what the IR sensors see is not an obstacle on the floor
+        # (hands, the robot's own table). On 24 Nov such readings started an avoidance and put two obstacles
+        # that did not exist on the map. The kidnapping detection still gets the ground sensors.
+        if self._lifted(ground):
+            proximity = [0] * len(proximity)
 
         # Get current target
         target = self.global_nav.get_target(pose[:2]) if self.global_nav is not None else self.goal
