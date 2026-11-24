@@ -43,7 +43,7 @@ class LocalNavConfig:
     # With a pose and a target: leave when the target is no longer on the obstacle side
     # (bearing on the free side, small margin) and nothing is in front.
     leave_bearing: float = 0.10      # rad
-    min_avoid_dist: float = 60.0     # mm travelled before we may leave (not while pivoting)
+    min_avoid_dist: float = 15.0     # mm travelled before we may leave (not while pivoting)
     max_avoid_dist: float = 2500.0   # mm; beyond this give up and ask for a replan (dead end)
     # The target (waypoint) is under/against the obstacle: while following the wall we came within
     # target_blocked_radius of it and are now moving away from it again (it was passed without being
