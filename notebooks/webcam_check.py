@@ -51,7 +51,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 W, H = 1920, 1080
 
 if platform.system() == "Windows":
-    BACKENDS = [("MSMF (default)", cv2.CAP_MSMF), ("DSHOW", cv2.CAP_DSHOW)]
+    BACKENDS = [("DSHOW (default)", cv2.CAP_DSHOW), ("MSMF", cv2.CAP_MSMF)]
 elif platform.system() == "Darwin":
     BACKENDS = [("default (as camera.py)", cv2.CAP_AVFOUNDATION)]
 else:
@@ -126,6 +126,7 @@ def check_modes(index):
     good = [r for r in full if r[4] >= 0.9 * top_fps]
     best = min(good, key=lambda r: r[5])             # full size, near the best fps: the fastest to open
     key = {"default": "auto", "MSMF": "msmf", "DSHOW": "dshow", "V4L2": "v4l2"}.get(best[0].split()[0], "auto")
+    key = "auto" if "(default)" in best[0] else key
     print(f"Best: {best[0]}, {'MJPG' if best[1] else 'default format'}, {best[4]:.0f} FPS at {W}x{H}, "
           f"opens in {best[5]:.1f} s.")
     print(f'In src/vision/config.py: CAMERA_BACKEND = "{key}", CAMERA_MJPG = {best[1]}')

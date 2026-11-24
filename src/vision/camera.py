@@ -6,13 +6,13 @@ The thread reads continuously and keeps only the newest frame, with an id and
 its capture time (time.monotonic(), the clock the filter uses for dt), so
 the pose is never computed on a stale image.
 
-Opening on Windows (config.CAMERA_BACKEND). The default back-end there is Media Foundation
-(MSMF), which can take tens of seconds to open a USB webcam, and every change of resolution
-after the opening can restart the camera: main.py took 1 to 3 minutes to start (23 Nov). So:
-  * OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS=0, the usual fix for the slow MSMF opening;
-  * the resolution (and MJPG, needed by many webcams for 1080p at 30 fps) is given when the
-    camera is opened, not changed afterwards;
-  * camera.open_time_s says how long it took; webcam_check.py --camera N compares the back-ends.
+Opening on Windows (config.CAMERA_BACKEND). main.py took 1 to 3 minutes to start: OpenCV's default
+back-end there, Media Foundation (MSMF), opened the AUKEY PC-W1 in 55 s (measured 24 Nov, even with
+OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS=0), and refused MJPG at the opening ("can't set property 6").
+DirectShow with the size and MJPG given at the opening: 0.6 s, 1920x1080 at 25 fps. DirectShow
+without MJPG opens as fast but gives 4 fps; MJPG set after the size works (2.2 s, 27 fps), set before
+the size it gives 3.5 fps. So on Windows: DirectShow, MJPG and size at the opening.
+camera.open_time_s says how long it took; webcam_check.py --camera N compares the back-ends.
 """
 
 import os
@@ -34,28 +34,40 @@ _BACKENDS = {"any": cv2.CAP_ANY, "msmf": cv2.CAP_MSMF, "dshow": cv2.CAP_DSHOW,
 def _backend():
     name = getattr(config, "CAMERA_BACKEND", "auto")
     if name == "auto":
-        # AVFoundation on a Mac (finds the iPhone via Continuity Camera), MSMF on Windows, default elsewhere.
-        return {"Darwin": cv2.CAP_AVFOUNDATION, "Windows": cv2.CAP_MSMF}.get(platform.system(), cv2.CAP_ANY)
+        # AVFoundation on a Mac (finds the iPhone via Continuity Camera), DirectShow on Windows (see above).
+        return {"Darwin": cv2.CAP_AVFOUNDATION, "Windows": cv2.CAP_DSHOW}.get(platform.system(), cv2.CAP_ANY)
     return _BACKENDS[name]
 
 
+def _open_then_set(index, backend, width, height, mjpg):
+    cap = cv2.VideoCapture(index, backend)
+    if cap.isOpened():
+        if mjpg:
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+    return cap
+
+
 def open_capture(index, width, height, backend=None, mjpg=None):
-    """cv2.VideoCapture with the size (and MJPG) given at the opening. Returns (cap, seconds)."""
+    """cv2.VideoCapture with the size given at the opening. Returns (cap, seconds).
+
+    MJPG: asked when the camera is opened, except with Media Foundation, which refuses it there ("can't set
+    property 6": the opening fails, 23 Nov, AUKEY PC-W1) and picks a format for the size itself. If the
+    opening with the size fails, the camera is opened plainly and the size set afterwards (the old way)."""
     backend = _backend() if backend is None else backend
     mjpg = getattr(config, "CAMERA_MJPG", True) if mjpg is None else mjpg
     params = []
-    if mjpg:
+    if mjpg and backend != cv2.CAP_MSMF:
         params += [cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG")]
     params += [cv2.CAP_PROP_FRAME_WIDTH, int(width), cv2.CAP_PROP_FRAME_HEIGHT, int(height)]
     t0 = time.monotonic()
     try:
         cap = cv2.VideoCapture(index, backend, params)
     except (cv2.error, TypeError):            # older OpenCV without open parameters
-        cap = cv2.VideoCapture(index, backend)
-        if mjpg:
-            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        cap = None
+    if cap is None or not cap.isOpened():
+        cap = _open_then_set(index, backend, width, height, mjpg and backend != cv2.CAP_MSMF)
     return cap, time.monotonic() - t0
 
 

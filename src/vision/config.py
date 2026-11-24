@@ -74,8 +74,9 @@ MARKER_TO_AXLE_MM = np.array([0.0, 0.0])
 # --------------------------------------------------------------------------- camera
 CAMERA_INDEX = 1          # AUKEY USB webcam (the laptop's own camera is 0); list them with webcam_check.py --list
 FRAME_W, FRAME_H = 1920, 1080
-# Back-end and format used to open the camera (src/vision/camera.py): "auto" (MSMF on Windows,
-# AVFoundation on a Mac), "msmf", "dshow" or "any". MJPG: most USB webcams give 1080p at 30 fps only
+# Back-end and format used to open the camera (src/vision/camera.py): "auto" (DirectShow on Windows:
+# 0.6 s instead of 55 s with Media Foundation for the AUKEY, 24 Nov; AVFoundation on a Mac), "msmf",
+# "dshow" or "any". MJPG: most USB webcams give 1080p at 30 fps only
 # in MJPG. `python notebooks/webcam_check.py --camera N` measures each combination (opening time, fps).
 CAMERA_BACKEND = "auto"
 CAMERA_MJPG = True
