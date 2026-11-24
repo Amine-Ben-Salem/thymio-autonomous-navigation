@@ -102,10 +102,17 @@ def render(robot=None, goal=None, obstacles=(), camera_centre=None, yaw_deg=3.0,
            tilt_deg=2.0, size=(config.FRAME_W, config.FRAME_H), light_gradient=0.0, shadow=None,
            hide_robot_fraction=0.0, obstacle_level=25, corner_turns=(0, 1, 2, 3)):
     """Return a BGR image. robot = (x, y, theta) of the marker centre; goal = (x, y).
-    camera_centre: default 1.3 m above the middle of the arena (config.HFOV_DEG: the
-    ~0.84 m paper depth of the 6-A3 arena needs >= 1.15 m, plus room for tilt)."""
+    camera_centre: default above the middle of the arena, high enough to see the whole paper with
+    20 % to spare (field of view config.HFOV_DEG), and at least 1.3 m. A fixed 1.3 m was just
+    enough for the 6-A3 arena with 67.5 deg (a corner marker 28 px from the image edge with the
+    default tilt and yaw) and lost a corner marker with the measured 66.5 deg."""
     if camera_centre is None:
-        camera_centre = (config.ARENA_W_MM / 2, config.ARENA_H_MM / 2, 1300.0)
+        tan_h = np.tan(np.radians(config.HFOV_DEG) / 2)
+        tan_v = tan_h * size[1] / size[0]
+        paper_w = config.ARENA_W_MM + 2 * config.PAPER_MARGIN_MM
+        paper_h = config.ARENA_H_MM + 2 * config.PAPER_MARGIN_MM
+        z = max(1300.0, 1.2 * max(paper_w / (2 * tan_h), paper_h / (2 * tan_v)))
+        camera_centre = (config.ARENA_W_MM / 2, config.ARENA_H_MM / 2, z)
     rng = np.random.default_rng(0)
     robot_height = config.ROBOT_MARKER_HEIGHT_MM
     w, h = size

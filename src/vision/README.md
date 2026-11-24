@@ -54,6 +54,8 @@ Corner markers: cut **exactly** on the solid line (drawn 60 mm = 40 mm marker + 
 
 Camera: AUKEY Stream Series PC-W1, 1920 × 1080 MJPG at 30 fps, fixed focus 0.5–3 m, FOV ≥ 75° on the box (diagonal → `HFOV_DEG = 67.5`, 41° vertical; measure it with `webcam_check.py --fov`). The 840 mm paper depth needs the camera ≥ 1.15 m above the paper: put it at **~1.3 m**, over the middle. A 38.4 mm marker is then ~41 px wide (~7 px per cell).
 
+Opening (`camera.py`): on Windows the default back-end (Media Foundation) took tens of seconds to open the webcam, and every change of resolution afterwards could restart it (main.py took 1-3 min to start). The size and MJPG are now given at the opening, with `OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS=0`; `camera.open_time_s` gives the time, and `python notebooks/webcam_check.py --camera N` compares the back-ends (`CAMERA_BACKEND`, `CAMERA_MJPG` in `config.py`). Measured field of view: 66.5° (`webcam_check.py --fov`).
+
 ## Files
 `config.py` settings · `camera.py` capture thread · `markers.py` ArUco detection · `geometry.py` pixel → mm, height correction, marker pose · `map_builder.py` obstacle map · `graph.py` grown obstacles + visibility graph · `vision.py` public API + `MockVision` · `draw.py` debug overlay · `synthetic.py` synthetic test images.
 

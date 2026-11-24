@@ -86,10 +86,12 @@ class PoseTracker:
     def __init__(self, calib: Calibration, camera_std: Sequence[float] = DEFAULT_CAMERA_STD,
                  gate: float = GATE, reset_after: int = RESET_AFTER, max_dt: float = MAX_DT,
                  camera_extra_delay: float = CAMERA_EXTRA_DELAY, min_std: Optional[Sequence[float]] = MIN_STD,
-                 log_path: Optional[str] = None, **ekf_kwargs):
+                 log_path: Optional[str] = None, extra_fields: Sequence[str] = (), **ekf_kwargs):
         """ekf_kwargs are passed to PoseEKF (k_distance, k_turn, k_drift, initial_std).
 
         log_path: CSV file where every call to update() is written (None: no log).
+        extra_fields: names of extra numeric columns, given to update() as `extra` (e.g. the proximity and
+        ground sensors in main.py, to replay the FSM with notebooks/replay_fsm.py).
 
         min_std: floor of the standard deviations (x [mm], y [mm], theta [rad]) after a camera update.
         At 15 images per second the filter averages the camera and its uncertainty drops far below the
@@ -117,11 +119,12 @@ class PoseTracker:
         self.n_long_dt = 0               # number of clipped dt (pauses of the program)
         self.n_bad_camera_time = 0       # camera poses whose t_camera was unusable (not compensated)
         self.log_path, self._log_file, self._log = log_path, None, None
+        self.extra_fields = list(extra_fields)
         if log_path is not None:
             os.makedirs(os.path.dirname(os.path.abspath(log_path)), exist_ok=True)
             self._log_file = open(log_path, "w", newline="", buffering=1)     # line-buffered
             self._log = csv.writer(self._log_file)
-            self._log.writerow(LOG_FIELDS)
+            self._log.writerow(LOG_FIELDS + self.extra_fields)
 
     def close(self):
         """Close the log file (if any)."""
@@ -152,11 +155,13 @@ class PoseTracker:
         return None if self.ekf is None else self.ekf.P.copy()
 
     def update(self, left_raw: float, right_raw: float, camera_pose: Optional[Sequence[float]],
-               t: Optional[float] = None, t_camera: Optional[float] = None, targets: Optional[Sequence] = None):
+               t: Optional[float] = None, t_camera: Optional[float] = None, targets: Optional[Sequence] = None,
+               extra: Optional[Sequence] = None):
         """One iteration: measured wheel speeds (Thymio units) and the camera pose (or None).
         `t` is the time of the speed reading (default: now, time.monotonic()).
         `t_camera` is the capture time of the camera image (vision.t_capture), same clock; None = now.
         `targets`: (left, right) motor commands, only written to the log.
+        `extra`: values of the extra_fields, only written to the log.
         Returns the estimated pose (x, y, theta), or None while the camera has not seen the robot."""
         t = time.monotonic() if t is None else t
         pose = self._update(left_raw, right_raw, camera_pose, t, t_camera)
@@ -164,10 +169,11 @@ class PoseTracker:
             cam = tuple(camera_pose) if camera_pose is not None else (None, None, None)
             tl, tr = targets if targets is not None else (None, None)
             std = self.std if self.initialized else (None, None, None)
+            more = list(extra) if extra is not None else [None] * len(self.extra_fields)
             self._log.writerow([t, left_raw, right_raw, tl, tr, 0, *cam,
                                 t_camera if camera_pose is not None else None,
                                 *(pose if pose is not None else (None, None, None)), *std,
-                                self.last_event, self.last_camera_age])
+                                self.last_event, self.last_camera_age, *more])
         return pose
 
     def _update(self, left_raw, right_raw, camera_pose, t, t_camera):

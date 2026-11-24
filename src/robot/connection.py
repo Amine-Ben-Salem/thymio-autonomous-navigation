@@ -5,6 +5,8 @@ Handles connection, motor commands, LEDs, and the safety watchdog.
 The navigation modules remain independent of the robot hardware.
 """
 
+import time
+
 from tdmclient import ClientAsync
 from tdmclient.atranspiler import ATranspiler
 
@@ -51,6 +53,9 @@ def timer0():
 # Track nodes running the embedded driver.
 _DRIVER_NODES = {}
 
+# Number of variable messages received from each node (see variable_updates).
+_UPDATES = {}
+
 
 async def connect(client=None, use_driver=True):
     """Connect to the first available Thymio.
@@ -71,11 +76,34 @@ async def connect(client=None, use_driver=True):
     })
 
     print("Connected to", node.props["name"])
+    track_updates(node)
 
     if use_driver:
         await load_driver(node)
 
     return client, node
+
+
+def track_updates(node):
+    """Count the variable messages the node sends (tdmclient listener), to notice a lost link."""
+    if not hasattr(node, "add_variables_changed_listener"):
+        return
+    _UPDATES[id(node)] = 0
+
+    def on_variables(_node, _variables):
+        _UPDATES[id(node)] += 1
+
+    node.add_variables_changed_listener(on_variables)
+
+
+def variable_updates(node):
+    """Variable messages received from the node so far, or None if they are not counted (simulated robot).
+
+    The Thymio sends its sensors several times a second (the ground sensors are never perfectly still): a
+    count that stops growing means the link is lost (24 Nov: radio link of a wireless Thymio, the values
+    stayed frozen and a motor command hung for 166 s).
+    """
+    return _UPDATES.get(id(node))
 
 
 async def load_driver(node):
@@ -139,6 +167,7 @@ async def disconnect(node):
     """Stop the motors, stop the driver and unlock the robot."""
     await set_motors(node, 0, 0, LED_OFF)
 
+    _UPDATES.pop(id(node), None)
     if _DRIVER_NODES.pop(id(node), None) is not None:
         await node.stop()
 

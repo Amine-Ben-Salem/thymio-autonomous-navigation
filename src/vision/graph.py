@@ -87,6 +87,11 @@ def grow_polygon(poly, r):
     return convex_hull(pts)
 
 
+def edge_clearance():
+    """Distance the path keeps from the arena edges (wheel-axle midpoint): half-width + EDGE_MARGIN_MM."""
+    return config.ROBOT_RADIUS_MM + config.EDGE_MARGIN_MM
+
+
 def grow_obstacles(world_map):
     """All obstacles of the map grown by the clearance: robot radius + safety margin."""
     r = config.ROBOT_RADIUS_MM + config.SAFETY_MARGIN_MM
@@ -105,6 +110,19 @@ def _halfplanes(poly):
 def strictly_inside(p, poly):
     n, c = _halfplanes(poly)
     return bool(np.all(n @ np.asarray(p, dtype=np.float64) - c < -EPS))
+
+
+def leaves_outwards(p, q, planes, tol=1.0):
+    """For p inside a grown (convex) obstacle: True if the segment p -> q only gets closer to its edge,
+    i.e. never goes deeper towards the obstacle itself. The depth (distance to the nearest edge,
+    min_i c_i - n_i.p) is concave along a line, so it never increases iff it does not increase at p:
+    the direction must not point inwards through the nearest edge (edges within tol mm of it)."""
+    n, c = planes
+    p = np.asarray(p, dtype=np.float64)
+    u = np.asarray(q, dtype=np.float64) - p
+    depth = c - n @ p
+    nearest = depth <= depth.min() + tol
+    return bool(np.any(n[nearest] @ u >= 0))
 
 
 def segment_enters(a, b, poly, planes=None):
@@ -146,9 +164,12 @@ def visibility_graph(world_map, start, goal, grown=None):
     and S, G are the start and goal as tuples, equal to the graph nodes.
 
     If the start lies inside a grown obstacle (the robot is closer to it than
-    the clearance), that obstacle is ignored for the edges leaving the start, so
-    the robot can still drive away from it; same for the goal. A warning is
-    raised in both cases.
+    the clearance), the edges leaving the start may cross that grown obstacle,
+    so the robot can still drive away from it; same for the goal. They must
+    leave it outwards (leaves_outwards): an edge going deeper would lead into
+    the obstacle itself (e.g. right after the local navigation went around an
+    obstacle, the robot is always closer to it than the clearance). A warning
+    is raised in both cases.
     """
     grown = grow_obstacles(world_map) if grown is None else grown
     planes = [_halfplanes(g) for g in grown]
@@ -161,12 +182,15 @@ def visibility_graph(world_map, start, goal, grown=None):
         if ignore[p]:
             warnings.warn(f"{name} {p} is closer than the clearance to obstacle(s) {sorted(ignore[p])}")
 
+    # Waypoints at least edge_clearance() in from the arena edges. The allowed area is a rectangle, so a
+    # segment between two waypoints stays in it too: the robot never drives over the edge between them.
+    e = edge_clearance()
     nodes = [S, G]
     for i, g in enumerate(grown):
         for v in g:
             v = (float(v[0]), float(v[1]))
-            if not (0.0 <= v[0] <= world_map.width_mm and 0.0 <= v[1] <= world_map.height_mm):
-                continue  # off the arena
+            if not (e <= v[0] <= world_map.width_mm - e and e <= v[1] <= world_map.height_mm - e):
+                continue  # off the arena, or too close to its edge
             if any(strictly_inside(v, h) for j, h in enumerate(grown) if j != i):
                 continue  # inside another grown obstacle
             nodes.append(v)
@@ -182,7 +206,13 @@ def visibility_graph(world_map, start, goal, grown=None):
             box_lo, box_hi = np.minimum(a, b), np.maximum(a, b)
             blocked = False
             for i in range(len(grown)):
-                if i in skip or np.any(box_hi < lo[i]) or np.any(box_lo > hi[i]):
+                if i in skip:
+                    if ((i in ignore.get(a, ()) and not leaves_outwards(a, b, planes[i])) or
+                            (i in ignore.get(b, ()) and not leaves_outwards(b, a, planes[i]))):
+                        blocked = True
+                        break
+                    continue  # leaves the grown obstacle it starts in
+                if np.any(box_hi < lo[i]) or np.any(box_lo > hi[i]):
                     continue  # bounding boxes do not overlap: cannot enter
                 if segment_enters(a, b, grown[i], planes[i]):
                     blocked = True
