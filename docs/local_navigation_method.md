@@ -3,9 +3,9 @@
 **Our obstacle:** all the physical obstacles of the project are the same 3D-printed cylinder (3 copies),
 radius 65 mm, height 45 mm, light matte plastic.
 
-**Our method:** the shortest way around it. When the cylinder is detected, the robot turns on the spot to the
+**Our method:** a short fixed path around it. When the cylinder is detected, the robot turns on the spot to the
 tangent of a circle of fixed radius around it, drives straight onto the circle, along it, straight back onto the
-line it was following behind the cylinder, and turns back to the heading it had before. This is **Bug2** (example 4 of the course's obstacle avoidance strategies, slides *Mobile Robots
+line it was following (the global path), behind the cylinder, and turns on the spot to the direction of the line. This is **Bug2** (example 4 of the course's obstacle avoidance strategies, slides *Mobile Robots
 4/5 – Navigation*, slide 29), made for a known obstacle: Bug2 follows the obstacle's boundary and leaves when
 it gets back to the start–goal line; here the boundary is a known circle, and the line is the one the robot
 was following.
@@ -64,25 +64,26 @@ behaviour per state):
 ```
 IDLE --(a front sensor sees the cylinder)--> TURN --(pointing along the tangent)--> AROUND
  ^                                                                                    |
- |                                                          (turned back as much as it turned away)
+ |                                             (turned back by as much as it turned away, and >= 60°)
  |                                                                                    v
- +--(same heading as at the start: finished = True)-- ALIGN <--(on its line)-- BACK --+
+ +--(heading along the path: finished = True)-- ALIGN <--(on the path, behind it)-- BACK --+
 ```
 
-The path is the shortest way around a circle: a tangent onto it, an arc, the other tangent back to the line,
-then a turn on the spot to the first heading.
+The path: a tangent onto a circle around the cylinder (the shortest way onto it), an arc, a straight line back to
+the path at 60° or more (back on it soon after the cylinder), then a turn on the spot to the direction of the path.
 
 ```
-  path ─────────●P ─ ─ ─ ─ ─ ─ ─( O )─ ─ ─ ─ ─ ─ ─ Q●───────── path
-                  ╲                               ╱
-           tangent  ╲                           ╱  tangent        at Q: turn on the spot back
-                      `──────── arc ──────────´                   to the heading it had at P
+  path ─────────●P ─ ─ ─ ─ ─ ─ ─( O )─ ─ ─ ─ ─ Q●──────────── path (towards the waypoint)
+                  ╲                            /
+           tangent  ╲                         /  straight, at 60° or more   at Q: turn on the spot
+                      `──────── arc ────────´                               to the direction of the path
 ```
 
 1. **Detect** (`IDLE`): a front sensor reads more than 2400 (outer sensors: 3000), about 60 mm. Far enough
    to turn on the spot without touching it (the front of the robot sweeps 80 mm around the wheel axle).
    The reading gives the distance to the surface; with the known radius, **the position of the centre**. The
-   robot remembers its pose *P*: the line to come back to and the heading to end with.
+   robot remembers the line to come back to: from its position *P* to its waypoint (the global path; its heading
+   when there is no waypoint). A line through the waypoint does not depend on one noisy heading.
 2. **Turn on the spot** (`TURN`), away from the cylinder, until the robot points along the **tangent** to the
    circle of radius *r* around the centre: the centre is then seen at asin(*r*/*d*) on the side, *d* being the
    distance from the wheel axle to the centre (head-on about 40°). While the robot turns, its sensors sweep across
@@ -101,14 +102,18 @@ then a turn on the spot to the first heading.
    the steering of a circle of that radius. The points the sensors still see keep refining the centre. Safety: a
    front reading above 4300 (~13 mm) widens the circle by 10 mm, 30 mm at most.
    **Leave the circle** when the robot has turned past its original direction by **the angle it turned away in
-   step 2**: by symmetry it is then on the other tangent, pointing at *Q*, the start point mirrored behind the
-   cylinder, on its line.
-4. **Back** (`BACK`): drive straight to *Q*.
-5. **Align** (`ALIGN`): turn on the spot to the heading it had at *P*. The robot is on its path, behind the
-   cylinder, pointing the same way as before.
-6. **Hand over**: `finished = True`, with the estimated centre. The FSM adds the whole cylinder to its map (a
-   circle of 65 mm around that centre: the sensors only saw part of it), then resumes the old path (the robot
-   is back on it) or replans from the current pose. If the waypoint was on the cylinder (closer than 131 mm to
+   step 2, and at least by 60°** (`RETURN_ANGLE`), or when it reaches the line on the circle. With the angle alone
+   it would leave on the other tangent (by symmetry) and meet the line at *r*/sin(41°) = 205 mm behind the centre
+   (head-on); at 60°, 157 mm: 5 cm less forward travel, the same time (the last turn is larger). Above 60° it is
+   barely shorter.
+4. **Back** (`BACK`): drive straight to the line, at the angle it has (20° at least, never parallel), until it is
+   less than 15 mm from the line **and behind the cylinder** (with a noisy pose, the distance to the line alone
+   was once wrongly small next to the cylinder in simulation, and the robot turned back into it).
+5. **Align** (`ALIGN`): turn on the spot to the direction of the line. The robot is on its path, behind the
+   cylinder, pointing along it.
+6. **Hand over**: `finished = True`, with the estimated centre. The FSM resumes the path it planned first (the
+   robot is back on it), or replans from the current pose if no waypoint of it can be reached in a straight line.
+   **The map is never changed** (`main.py`: `remember_obstacles=False`): the cylinder is not added to it. If the waypoint was on the cylinder (closer than 131 mm to
    its centre), `target_blocked = True`: the FSM replans instead of resuming.
 
 A first version turned 90° and drove a half circle at a fixed radius; with the robot ~20 cm from the centre after
@@ -117,15 +122,15 @@ the turn, it spiralled onto the circle and went much wider than planned. The tan
 **How tight:** the wheel axle follows a circle of radius 65 + 56 (half the robot's width) + `ORBIT_GAP`, the
 planned gap. The circle can never be smaller than 121 mm (contact).
 
-| `ORBIT_GAP` (planned) | Circle radius $r$ | Normal noise: min / median gap | Strong noise: min / median gap | Collisions |
+| `ORBIT_GAP` (planned) | Circle radius $r$ | Normal noise: min / median gap | Strong noise: min / median gap | Collisions (normal / strong) |
 |---|---|---|---|---|
-| 10 mm | 131 mm | 0.7 / 4 mm | 1.2 / 6 mm | 0 |
-| **15 mm** | **136 mm** | **6 / 10 mm** | **4 / 10 mm** | **0** |
-| 20 mm | 141 mm | 12 / 15 mm | 6 / 16 mm | 0 |
-| 25 mm | 146 mm | 17 / 21 mm | 14 / 20 mm | 0 |
+| 10 mm | 131 mm | 0.7 / 4 mm | −1.2 / 5 mm | 0 / 2 |
+| **15 mm** | **136 mm** | **4 / 10 mm** | **2.7 / 9 mm** | **0 / 0** |
+| 20 mm | 141 mm | 10 / 14 mm | 5 / 15 mm | 0 / 0 |
+| 25 mm | 146 mm | 15 / 20 mm | 9 / 19 mm | 0 / 0 |
 
 (Normal noise: proximity readings ± 60, pose ± 5 mm / 1.7°; strong: ± 120, ± 10 mm / 2.9°. 7 scenarios × 3
-seeds.) at 10 mm the robot comes within 1 mm of the cylinder, at 15 mm it keeps at least 4–6 mm with the noise and 10 mm on median, which leaves room for the errors of the real robot. The simulated gap is a few mm smaller than planned: the wide beam of the sensors makes the
+seeds.) We use 15 mm: the tightest without collision, even with strong noise (at 10 mm the robot touches the cylinder with strong noise); median gap 9–10 mm. The simulated gap is a few mm smaller than planned: the wide beam of the sensors makes the
 surface look a bit closer, and the robot cuts slightly inside the circle where the tangent meets it. On the robot:
 start at 15, go to 20 if it ever touches.
 
@@ -134,7 +139,7 @@ line. This is what keeps it off the black obstacles beside the path, together wi
 
 **In simulation** (`simulation.py`, 9 scenarios: head-on, 40 and 90 mm to the side, grazing, diagonal path,
 two cylinders, waypoint behind or on the cylinder; and 25 positions from 12 cm on one side of the path to
-12 cm on the other): all 9 scenarios (on the path, 40 or 90 mm beside it, grazing, diagonal path, two cylinders, waypoint behind or on the cylinder), with and without noise, reach the target without collision (27/27 runs; smallest gap 6 mm, normal noise). Over 25 positions from 12 cm on one side of the path to 12 cm on the other: gap 5–18 mm (median 10 mm), at most 15 cm off the path. Through the whole FSM (global path + motion control + this local navigation): a cylinder on the path is passed with a gap of 10 mm; a cylinder closing a passage next to a black obstacle makes the robot take the other passage, 22 mm from the black obstacle.
+12 cm on the other): all 9 scenarios (on the path, 40 or 90 mm beside it, grazing, diagonal path, two cylinders, waypoint behind or on the cylinder), with and without noise, reach the target without collision (27/27 runs; smallest gap 4 mm, normal noise). Over 25 positions from 12 cm on one side of the path to 12 cm on the other: gap 5–18 mm (median 10 mm), at most 15 cm off the path. Under strong pose noise (± 10 mm / 2.9° at every step) the robot ends its avoidance less than 3 cm from its line and 8° from its direction. Through the whole FSM (global path + motion control + this local navigation): a cylinder on the path is passed with a gap of 10 mm, and without changing the map the **first path is resumed** after every avoidance where the cylinder left room on one side (straight and bent paths, cylinder on the path, beside it, before a corner, two cylinders: 3 runs each, with and without noise).
 
 **How it meets slide 8:** *sensor readings* (detection, centre of the cylinder, side, safety), *kinematics*
 (turns on the spot, tangent lines and a circle the differential drive can follow, body size in the radius), *goal
@@ -152,13 +157,15 @@ The black obstacles are flat: the proximity sensors do not see them. Two things 
   path around the cylinder goes ~14 cm to the side. So before it starts, the FSM checks, with the map, the robot's
   body every 15° along the half circle on the chosen side (the path stays inside it); if it would touch a black
   obstacle or leave the arena, the other side is taken; if neither has room, the robot turns towards the cylinder
-  (its front clears it: it was detected far enough) until the cylinder is on its side, and gives up; the cylinder is added to the map and the FSM plans another way
-  (simulation: a cylinder closing a passage next to a black obstacle → the robot takes the other passage).
+  (its front clears it: it was detected far enough) until the cylinder is on its side, and gives up. The cylinder is not put on the map, so the FSM takes the same
+  path again and meets it again (back and forth until the time limit in simulation): the cylinders must be placed
+  with room on at least one side. With the FSM's option `remember_obstacles=True` the cylinder is added to the map
+  and the robot takes the other passage; `main.py` keeps the map unchanged.
 - **The virtual readings never locate the cylinder**: on a test, a black obstacle's virtual reading was stronger
   than the cylinder's real one and placed the centre 20 cm off. The FSM now also gives the real readings
   (`real_prox`): the cylinder is detected and located with them only.
 
-On presentation day, keep the cylinders ~15–20 cm from the black obstacles so that both sides have room.
+On presentation day, keep the cylinders ~20 cm from the black obstacles and the arena edges, on at least one side.
 
 ---
 

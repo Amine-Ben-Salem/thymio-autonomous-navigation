@@ -5,13 +5,14 @@ thresholds to change state, and one behaviour per state.
 
     IDLE --(a front sensor sees the cylinder)--> TURN --(pointing along the tangent)--> AROUND
      ^                                                                                    |
-     |                                                          (turned back as much as it turned away)
+     |                                                (turned back by as much as it turned away, >= 60 deg)
      |                                                                                    v
-     +--(same heading as at the start: finished = True)-- ALIGN <--(on its line)-- BACK --+
+     +--(heading along its line: finished = True)-- ALIGN <--(on its line, behind it)-- BACK --+
     any state --(ground sensors: lifted)--> KIDNAPPED --(1 s back on the floor)--> IDLE
 
-The path is the shortest way around a circle: a straight line onto it (tangent), an arc, a straight line
-back to the robot's line (the other tangent), then a turn on the spot to the heading it had at the start.
+The path: a straight line onto a circle around the cylinder (tangent: the shortest way onto it), an arc, a
+straight line back to the robot's line (at 60 deg or more: back on it soon after the cylinder), then a turn on the
+spot to the direction of the line. The line goes from where the cylinder was seen to the waypoint (global path).
 
 1. IDLE: nothing to do, the FSM (motion control) drives. When a front sensor reads more than its threshold,
    the reading gives the distance to the cylinder, and since its radius is known, the position of its centre.
@@ -24,10 +25,11 @@ back to the robot's line (the other tangent), then a turn on the spot to the hea
    beside the wheels, where no sensor sees: the circle is followed with the pose (camera + filter), not with
    the sensors. If a front sensor sees the cylinder too close anyway, the circle is widened.
    Leave the circle when the robot has turned past its original direction by the angle it turned away in
-   step 2: it then points at the mirror of its start point, on its line, behind the cylinder.
-4. BACK: drive straight to that point, on the line the robot was following.
-5. ALIGN: turn on the spot to the heading the robot had when it saw the cylinder. finished = True: the FSM
-   resumes or replans the global path from there.
+   step 2 (the tangent back to the line, by symmetry) and at least by RETURN_ANGLE (60 deg), or when it is
+   back on the line on the circle.
+4. BACK: drive straight to the line (at least at MIN_APPROACH, 20 deg), until on it and behind the cylinder.
+5. ALIGN: turn on the spot to the direction of the line. finished = True: the FSM resumes the global path from
+   there (or replans).
 6. KIDNAPPED (with the ground sensors): both see no floor for 0.2 s -> kidnapping_detected = True at every
    step; back on the floor for 1 s -> kidnapping_finished = True once.
 
@@ -62,7 +64,7 @@ class LocalCommand:
     active:   True -> drive with (left, right); False -> the FSM's motion control drives.
     finished: True only on the step where the robot leaves the cylinder: resume or replan the path.
     target_blocked: with finished, the waypoint is against the cylinder (cannot be reached).
-    center:   with finished, the estimated centre of the cylinder (the FSM adds the cylinder to its map).
+    center:   with finished, the estimated centre of the cylinder (the FSM can put it on its map: off in main.py).
     kidnapping_detected: True while the robot is off the floor (and 1 s after): stop.
     kidnapping_finished: True once, when it has been back on the floor for 1 s: replan.
     """
@@ -97,7 +99,8 @@ class LocalNavigator:
         self.turned = 0.0             # heading change since the cylinder was seen (rad, read by the FSM)
         self.turned_away = 0.0        # angle turned on the spot in TURN
         self.start_pose = None        # pose when the cylinder was seen: the line to come back to, and the heading
-        self.back_point = None        # where BACK drives to: the mirror of the start point, behind the cylinder
+        self.max_off = 0.0            # farthest the robot went from its line (mm)
+        self.back_heading = 0.0       # heading kept in BACK, straight to the line
         self.time = 0.0               # s since the cylinder was seen
         self.last_heading = None
         self.own_pose = (0.0, 0.0, 0.0)   # dead reckoning, used only when step() gets no pose
@@ -162,13 +165,23 @@ class LocalNavigator:
             self.state = AROUND
             self.turned_away = abs(self.turned)
 
+        off = self.off_line(pose)                    # distance to the start line, on the side the robot passes
+        self.max_off = max(self.max_off, off)
+        x0, y0, h0 = self.start_pose
+        behind = ((pose[0] - self.center[0]) * math.cos(h0) + (pose[1] - self.center[1]) * math.sin(h0)) > 0
+        back_on_line = behind and self.max_off > 2 * config.BACK_TOLERANCE and off <= config.BACK_TOLERANCE
+
         if self.state == AROUND:
-            # leave the circle once turned past the start direction by turned_away: the robot then points at
-            # the mirror of its start point, on its line behind the cylinder
+            # leave the circle once turned past the start direction by turned_away (the tangent back to the line,
+            # by symmetry) and at least by RETURN_ANGLE (steeper: back on the line sooner), or once on the line
             front_clear = max(real[1], real[2], real[3]) < config.EXIT_THRESHOLD
-            if s * self.turned >= self.turned_away and front_clear:
+            turned_back = s * self.turned >= max(self.turned_away, config.RETURN_ANGLE)
+            if front_clear and (turned_back or back_on_line):
+                # straight back to the line, at the angle it has now but at least MIN_APPROACH (never parallel)
+                h0 = self.start_pose[2]
+                approach = max(s * wrap_angle(pose[2] - h0), config.MIN_APPROACH)
                 self.state = BACK
-                self.back_point = self.mirror_point()
+                self.back_heading = h0 + s * approach
             else:
                 # the sensors still see part of the cylinder (mostly at the start): better centre
                 self.points += self.surface_points(real, pose)
@@ -178,14 +191,14 @@ class LocalNavigator:
                 left, right = self.circle(pose, s)
                 return self.drive(left, right, reason)
 
-        if self.obstacle_in_way(real):               # BACK, ALIGN: another obstacle (a second cylinder)
+        if self.another_obstacle(real, pose):        # BACK, ALIGN: a second cylinder in front
             return self.finish(target, can_skip, "another obstacle in front")
 
         if self.state == BACK:
-            # drive straight to the point on the line; done when close to it, or past it
-            to_point = bearing_to(pose, self.back_point)
-            if math.dist(pose[:2], self.back_point) > config.BACK_TOLERANCE and abs(to_point) < math.pi / 2:
-                turn = max(-config.MAX_TURN, min(config.MAX_TURN, config.K_HEADING * to_point))
+            # drive straight (heading kept) until back on the start line, behind the cylinder
+            if off > config.BACK_TOLERANCE or not behind:
+                turn = config.K_HEADING * wrap_angle(self.back_heading - pose[2])
+                turn = max(-config.MAX_TURN, min(config.MAX_TURN, turn))
                 return self.drive(config.ORBIT_SPEED - turn, config.ORBIT_SPEED + turn, reason)
             self.state = ALIGN
 
@@ -194,7 +207,7 @@ class LocalNavigator:
         if abs(error) > config.PIVOT_TOLERANCE:
             turn = config.PIVOT_SPEED if error > 0 else -config.PIVOT_SPEED
             return self.drive(-turn, turn, reason)
-        return self.finish(target, can_skip, "back on its line behind the cylinder, same heading as before")
+        return self.finish(target, can_skip, "back on its line behind the cylinder, heading along it")
 
     # ---------------------------------------------------------------------------------------- the steps
     def start(self, real, prox, pose, target):
@@ -215,7 +228,12 @@ class LocalNavigator:
                 self.no_room = True
                 self.side = LEFT if bearing_to(pose, self.center) < 0 else RIGHT
         self.state = TURN
-        self.start_pose = pose
+        # The line to come back to: from here to the waypoint (the global path), else along the heading
+        heading = pose[2]
+        if target is not None and math.dist(pose[:2], target) > 100:
+            heading = math.atan2(target[1] - pose[1], target[0] - pose[0])
+        self.start_pose = (pose[0], pose[1], heading)
+        self.max_off = 0.0
         self.turned = 0.0
         self.time = 0.0
 
@@ -287,11 +305,22 @@ class LocalNavigator:
         turn = max(-config.MAX_TURN, min(config.MAX_TURN, turn))
         return config.ORBIT_SPEED - turn, config.ORBIT_SPEED + turn
 
-    def mirror_point(self):
-        """The start point mirrored behind the cylinder, on the line the robot was following."""
+    def another_obstacle(self, prox, pose):
+        """A front sensor sees, closer than the detection threshold, something that is not the cylinder just
+        passed (while turning back, the sensors can sweep across it)."""
+        for i in range(5):
+            if prox[i] > config.DETECT_THRESHOLDS[i]:
+                point = self.surface_points([prox[k] if k == i else 0 for k in range(5)], pose)[0]
+                if math.dist(point, self.center) > config.OBSTACLE_RADIUS + 30:
+                    return True
+        return False
+
+    def off_line(self, pose):
+        """Distance from the robot to the line it was following when it saw the cylinder, > 0 on the side where it
+        passes the cylinder (mm)."""
         x0, y0, h0 = self.start_pose
-        ahead = (self.center[0] - x0) * math.cos(h0) + (self.center[1] - y0) * math.sin(h0)  # centre along the line
-        return x0 + 2 * ahead * math.cos(h0), y0 + 2 * ahead * math.sin(h0)
+        left_of_line = -(pose[0] - x0) * math.sin(h0) + (pose[1] - y0) * math.cos(h0)
+        return -left_of_line if self.side == LEFT else left_of_line
 
     def finish(self, target, can_skip, reason):
         """Leave the cylinder: back to IDLE, the FSM takes over."""

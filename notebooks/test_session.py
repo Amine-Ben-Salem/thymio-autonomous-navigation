@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import main  # noqa: E402
 from src.filtering import Calibration  # noqa: E402
 from src.live_view import LiveView  # noqa: E402
+from src.local_navigation import LocalNavigator  # noqa: E402
 from src.local_navigation.simulation import World, box  # noqa: E402
 from src.local_navigation.test_local_navigation import FLOOR, FakeThymio  # noqa: E402
 from src.robot import track_updates  # noqa: E402
@@ -153,7 +154,7 @@ def test_whole_session_with_the_buttons(session):
 
     asyncio.run(asyncio.wait_for(both(), 120))
     assert seen["trial 1"].startswith("goal")
-    assert seen["kept"] >= 1                     # the box was detected in trial 1 (sent to the map during the trial)
+    assert seen["kept"] == 0                     # main.py never adds the obstacles seen to the map (remember_obstacles=False)
     assert seen["known at start"] == 0           # main.py does not carry it to the next trial (add_known_points off)
     assert seen["trial 2"].startswith("stopped")
     assert seen["motors after stop"] == [0, 0]
@@ -225,10 +226,17 @@ def test_lost_link_ends_the_trial(session, fault, why):
     assert "Thymio link lost" in seen["message"]
 
 
-def test_old_sensor_values_are_not_used_at_the_start(session):
+def test_old_sensor_values_are_not_used_at_the_start(session, monkeypatch):
     """The values read before the trial (here: an obstacle right in front) are replaced by fresh ones first."""
     robot, views, tmp_path, disconnected = session
     seen = {}
+    starts = []                                      # where each avoidance starts (the map is not changed in main.py)
+    original_start = LocalNavigator.start
+
+    def recording_start(self, real, prox, pose, target):
+        starts.append(pose)
+        return original_start(self, real, prox, pose, target)
+    monkeypatch.setattr(LocalNavigator, "start", recording_start)
 
     async def user():
         await until(lambda: views)
@@ -239,9 +247,9 @@ def test_old_sensor_values_are_not_used_at_the_start(session):
         robot.frozen = False                         # fresh values come with the next message
         await start_trial(view)
         await until(lambda: view.phase == "done")
-        seen["info"], seen["detected"] = view.trial_info, [np.asarray(o) for o in view.detected]
+        seen["info"] = view.trial_info
         view.push("quit")
 
     run_main(user)
     assert seen["info"].startswith("goal")
-    assert seen["detected"] and all(o[:, 0].min() > 300 for o in seen["detected"])   # only the box at x = 500
+    assert starts and all(p[0] > 200 for p in starts)   # only for the box at x = 500, never at the start (x = 100)
