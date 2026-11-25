@@ -1,17 +1,17 @@
 """Small 2D simulator to develop and test the local navigation without a robot.
 
-Unicycle robot driven by Thymio wheel speeds, convex polygon obstacles, the 7 horizontal proximity
-sensors simulated by ray casting + the reading/distance model of sensors.py.
+Unicycle robot driven by Thymio wheel speeds, convex polygon obstacles (our cylinder: cylinder()), the 7
+horizontal proximity sensors simulated by ray casting + the reading/distance model of sensors.py.
 
     from src.local_navigation import LocalNavigator
-    from src.local_navigation.simulation import World, box, run
-    world = World([box(400, 0, 150, 150)])
+    from src.local_navigation.simulation import World, cylinder, run
+    world = World([cylinder(400, 0)])
     result = run(world, LocalNavigator(), start=(0, 0, 0), target=(800, 0))
-    result.reached, result.collided, result.min_clearance
+    result.reached, result.collided, result.min_clearance, result.max_deviation
 
 Demo, from the repository root:
     python -m src.local_navigation.simulation                    # all scenarios in one figure
-    python -m src.local_navigation.simulation --scenario "wide wall" --animate
+    python -m src.local_navigation.simulation --scenario "head-on" --animate
 """
 import math
 from dataclasses import dataclass, field
@@ -19,6 +19,7 @@ from typing import List, Optional, Sequence
 
 import numpy as np
 
+from . import config
 from .local_navigator import LocalNavigator, bearing_to
 from .sensors import (BODY_CENTER_X, BODY_RADIUS, MAX_RANGE_MM, N_SENSORS, PROX_MIN_READING,
                       SENSOR_POSES, distance_to_prox)
@@ -38,6 +39,13 @@ def box(cx, cy, w, h, angle=0.0):
 def polygon_circle(cx, cy, r, n=16):
     a = np.linspace(0, 2 * np.pi, n, endpoint=False)
     return np.c_[cx + r * np.cos(a), cy + r * np.sin(a)]
+
+
+def cylinder(cx, cy, r=None, n=48):
+    """Our obstacle: the printed cylinder (radius config.OBSTACLE_RADIUS), as a polygon that contains the
+    circle (its flat sides are at r, its corners slightly outside: the clearances are on the safe side)."""
+    r = config.OBSTACLE_RADIUS if r is None else r
+    return polygon_circle(cx, cy, r / math.cos(math.pi / n), n)
 
 
 def _ray_segment(o, d, a, b):
@@ -141,7 +149,8 @@ def plot_run(world, start, targets, result, ax=None, title=""):
     for k, tg in enumerate(targets):
         ax.plot(*tg, "g*" if k == len(targets) - 1 else "gx", ms=12)
     status = "reached" if result.reached else "NOT reached"
-    status += ", COLLISION" if result.collided else f", min gap {result.min_clearance:.0f} mm"
+    status += ", COLLISION" if result.collided else f", gap {result.min_clearance:.0f} mm"
+    status += f", off path {result.max_deviation:.0f} mm"
     ax.set_title(f"{title}\n{status}" if title else status, fontsize=9)
     ax.set_aspect("equal")
     ax.grid(alpha=0.3)
@@ -157,28 +166,37 @@ class SimResult:
     collided: bool
     min_clearance: float
     time: float
+    max_deviation: float = 0.0   # largest distance from the straight line start -> first waypoint (mm)
 
 
 def run(world: World, navigator: LocalNavigator, start: Sequence[float],
         target: Optional[Sequence[float]] = None, dt: float = 0.1, max_time: float = 120.0,
         goal_tol: float = 30.0, noise_std: float = 0.0, seed: int = 0,
-        cruise_speed: float = 120.0, waypoints: Optional[Sequence] = None) -> SimResult:
+        cruise_speed: float = 110.0, waypoints: Optional[Sequence] = None,
+        pose_noise: Sequence[float] = (0.0, 0.0)) -> SimResult:
     """Drive to `target`, or through `waypoints` (go-to-point + local navigation), like the main
-    loop will: a waypoint is passed when reached, or skipped when local navigation reports it
-    blocked by an obstacle. Without target: straight ahead."""
+    loop: a waypoint is passed when reached, or skipped when local navigation reports it
+    blocked by an obstacle. Without target: straight ahead.
+    noise_std: noise of the proximity readings; pose_noise: (mm, rad) noise of the pose given to the
+    local navigation (camera + filter error). cruise_speed 110: the cruise speed of motion control."""
     rng = np.random.default_rng(seed)
     pose = tuple(float(v) for v in start)
     targets = list(waypoints) if waypoints is not None else ([target] if target is not None else [])
     i = 0
     target = targets[0] if targets else None
+    line = (np.array(pose[:2]), np.array(targets[0], dtype=float)) if targets else None
+    max_dev = 0.0
     poses, active, events = [pose], [False], []
     min_clear = world.clearance(pose)
     reached = False
     t = 0.0
     while t < max_time:
         prox = world.prox(pose, noise_std, rng)
-        cmd = navigator.step(prox, pose=pose if target is not None else None, target=target, dt=dt,
-                             can_skip=i < len(targets) - 1)
+        seen = None
+        if target is not None:
+            seen = (pose[0] + rng.normal(0, pose_noise[0]), pose[1] + rng.normal(0, pose_noise[0]),
+                    pose[2] + rng.normal(0, pose_noise[1])) if pose_noise[0] or pose_noise[1] else pose
+        cmd = navigator.step(prox, pose=seen, target=target, dt=dt, can_skip=i < len(targets) - 1)
         if cmd.reason:
             events.append((round(t, 1), f"{'start' if cmd.active else 'end'}: {cmd.reason}"
                                         f" (side {cmd.side})"))
@@ -197,6 +215,10 @@ def run(world: World, navigator: LocalNavigator, start: Sequence[float],
         poses.append(pose)
         active.append(cmd.active)
         min_clear = min(min_clear, world.clearance(pose))
+        if line is not None:
+            a, b = line
+            u = (b - a) / max(np.linalg.norm(b - a), 1e-9)
+            max_dev = max(max_dev, abs(float(np.cross(u, np.array(pose[:2]) - a))))
         if target is not None and math.dist(pose[:2], target) < goal_tol:
             if i == len(targets) - 1:
                 reached = True
@@ -204,36 +226,34 @@ def run(world: World, navigator: LocalNavigator, start: Sequence[float],
             i += 1
             target = targets[i]
     return SimResult(np.array(poses), np.array(active), events, reached, min_clear < 0,
-                     min_clear, t)
+                     min_clear, t, max_dev)
 
 
 # ---------------------------------------------------------------------- scenarios and demo
 # name: (obstacles, start pose (x, y, theta), waypoints). Also used by the tests.
+# Our obstacle is always the cylinder (config.OBSTACLE_RADIUS). Robot from (0, 0) facing +x unless written,
+# path straight to (800, 0). "offset N": the cylinder is N mm beside the path (it would hit it up to
+# OBSTACLE_RADIUS + ROBOT_HALF_WIDTH = 121 mm).
 SCENARIOS = {
-    "box head-on": (World([box(400, 0, 150, 150)]), (0.0, 0.0, 0.0), [(800.0, 0.0)]),
-    "box offset left": (World([box(400, 40, 150, 150)]), (0.0, 0.0, 0.0), [(800.0, 0.0)]),
-    "box offset right": (World([box(400, -40, 150, 150)]), (0.0, 0.0, 0.0), [(800.0, 0.0)]),
-    "box grazing": (World([box(400, 75, 150, 150)]), (0.0, 0.0, 0.0), [(800.0, 0.0)]),
-    "wide wall": (World([box(400, 0, 60, 450)]), (0.0, 0.0, 0.0), [(800.0, 0.0)]),
-    "cylinder": (World([polygon_circle(400, 0, 70)]), (0.0, 0.0, 0.0), [(800.0, 0.0)]),
-    "small cylinder": (World([polygon_circle(400, 30, 40)]), (0.0, 0.0, 0.0), [(800.0, 0.0)]),
-    "rotated box": (World([box(400, 30, 200, 100, 0.6)]), (0.0, 0.0, 0.2), [(800.0, 100.0)]),
-    "two boxes": (World([box(300, 0, 120, 120), box(600, 60, 120, 120)]), (0.0, 0.0, 0.0),
-                  [(900.0, 0.0)]),
-    "angled approach": (World([box(400, 0, 100, 300)]), (0.0, -300.0, 0.6), [(800.0, 200.0)]),
-    "thin slanted wall": (World([box(400, 0, 300, 40, 0.3)]), (0.0, 0.0, 0.0), [(800.0, 0.0)]),
-    "waypoint under the obstacle": (World([box(400, 0, 160, 160)]), (0.0, 0.0, 0.0),
-                                    [(400.0, 0.0), (800.0, 0.0)]),
+    "head-on": (World([cylinder(400, 0)]), (0.0, 0.0, 0.0), [(800.0, 0.0)]),
+    "offset left 40": (World([cylinder(400, 40)]), (0.0, 0.0, 0.0), [(800.0, 0.0)]),
+    "offset right 40": (World([cylinder(400, -40)]), (0.0, 0.0, 0.0), [(800.0, 0.0)]),
+    "offset left 90": (World([cylinder(400, 90)]), (0.0, 0.0, 0.0), [(800.0, 0.0)]),
+    "grazing 115": (World([cylinder(400, -115)]), (0.0, 0.0, 0.0), [(800.0, 0.0)]),
+    "diagonal path": (World([cylinder(400, 0)]), (0.0, -230.0, math.atan2(230, 400)), [(800.0, 230.0)]),
+    "two cylinders": (World([cylinder(300, 0), cylinder(650, 30)]), (0.0, 0.0, 0.0), [(950.0, 0.0)]),
+    "waypoint behind it": (World([cylinder(400, 0)]), (0.0, 0.0, 0.0), [(560.0, 0.0), (900.0, 0.0)]),
+    "waypoint on it": (World([cylinder(400, 0)]), (0.0, 0.0, 0.0), [(400.0, 0.0), (800.0, 0.0)]),
 }
 
 
-def run_scenario(name, noise_std=0.0, seed=0, navigator=None):
+def run_scenario(name, noise_std=0.0, seed=0, navigator=None, pose_noise=(0.0, 0.0), cruise_speed=110.0):
     world, start, waypoints = SCENARIOS[name]
-    return run(world, navigator or LocalNavigator(), start, waypoints=waypoints,
-               noise_std=noise_std, seed=seed)
+    return run(world, navigator or LocalNavigator(), start, waypoints=waypoints, noise_std=noise_std,
+               seed=seed, pose_noise=pose_noise, cruise_speed=cruise_speed)
 
 
-def plot_scenarios(names=None, noise_std=0.0, cols=4, verbose=True):
+def plot_scenarios(names=None, noise_std=0.0, cols=3, verbose=True, pose_noise=(0.0, 0.0)):
     """Run scenarios and draw them in one figure. Returns (figure, {name: SimResult})."""
     import matplotlib.pyplot as plt
     names = list(names or SCENARIOS)
@@ -243,13 +263,13 @@ def plot_scenarios(names=None, noise_std=0.0, cols=4, verbose=True):
     results = {}
     for ax, name in zip(axes.flat, names):
         world, start, waypoints = SCENARIOS[name]
-        results[name] = run_scenario(name, noise_std)
+        results[name] = run_scenario(name, noise_std, pose_noise=pose_noise)
         plot_run(world, start, waypoints, results[name], ax=ax, title=name)
         if verbose:
             print(f"{name:28s}", results[name].events)
     for ax in list(axes.flat)[len(names):]:
         ax.axis("off")
-    fig.suptitle("Local navigation in simulation (blue: go to target, orange: obstacle avoidance)")
+    fig.suptitle("Local navigation in simulation (blue: go to target, orange: around the cylinder)")
     fig.tight_layout()
     return fig, results
 
@@ -286,11 +306,11 @@ def main():
     ap = argparse.ArgumentParser(description="Local navigation in the simulator (no robot needed).")
     ap.add_argument("--scenario", choices=list(SCENARIOS), help="one scenario (default: all)")
     ap.add_argument("--noise", type=float, default=0.0, help="std of the prox noise")
-    ap.add_argument("--animate", action="store_true", help="replay one scenario (default: box head-on)")
+    ap.add_argument("--animate", action="store_true", help="replay one scenario (default: head-on)")
     ap.add_argument("--save", help="save the figure instead of showing it")
     args = ap.parse_args()
     if args.animate:
-        animate(args.scenario or "box head-on", args.noise)
+        animate(args.scenario or "head-on", args.noise)
         return
     fig, _ = plot_scenarios([args.scenario] if args.scenario else None, args.noise)
     if args.save:

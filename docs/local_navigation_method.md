@@ -1,13 +1,21 @@
 # Local navigation — choice of the method
 
-**Choice:** obstacle following with a *"go to the goal as soon as its direction is free"* leave rule.
-This is example 2 of the course's obstacle avoidance strategies (slides *Mobile Robots 4/5 – Navigation*,
-slide 25). We added a few rules for the problems of our set-up: choosing the side, the Thymio's corners,
-a waypoint under the obstacle, dead ends, and the hand-over to global navigation.
+**Our obstacle:** all the physical obstacles of the project are the same 3D-printed cylinder (3 copies),
+radius 65 mm, height 45 mm, light matte plastic.
 
-This note explains the choice against the other local navigation methods of the course: examples 1–4,
-the Pledge algorithm and the potential field. Implementation: `src/local_navigation/`
-(see its `README.md`). Tests: `notebooks/local_navigation_test.ipynb`.
+**Our method:** a half circle around it. When the cylinder is detected, the robot turns on the spot, drives
+a circle of fixed radius around it, and leaves when it is back on the line it was following, behind the
+cylinder. This is **Bug2** (example 4 of the course's obstacle avoidance strategies, slides *Mobile Robots
+4/5 – Navigation*, slide 29), made for a known obstacle: Bug2 follows the obstacle's boundary and leaves when
+it gets back to the start–goal line; here the boundary is a known circle, and the line is the one the robot
+was following.
+
+The course pitfalls allow exactly this simplification: local navigation *"does not need to be very generic,
+can be simplified and customized to a choice of environment"*.
+
+Implementation: `src/local_navigation/` (`local_navigator.py`, settings in `config.py`). Tests:
+`src/local_navigation/test_local_navigation.py` (simulation) and `notebooks/local_navigation_test.ipynb`
+(robot).
 
 ---
 
@@ -22,17 +30,15 @@ the Pledge algorithm and the potential field. Implementation: `src/local_navigat
   *"students go to the next waypoint that is under the obstacle"*.
 
 **What we have:**
-- **5 front infrared proximity sensors** (`prox.horizontal[0..4]`). Range ~10–13 cm, and the reading
-  depends on the colour and material of the obstacle. The sensors look 40° to each side at most:
-  **nothing senses the side of the robot next to the wheels**, and nothing beyond ~13 cm.
-- **A pose estimate at every step** (filtering: camera + odometry, or odometry alone when the camera is
-  hidden). So the bearing to the target is known continuously, which the course's strategies 2–4 and
-  the Pledge algorithm assume.
-- **A global path** (visibility graph + A*/Dijkstra) and a static map that can be replanned on cheaply.
+- **5 front infrared proximity sensors** (`prox.horizontal[0..4]`). Range ~11 cm; the reading is 0 or
+  between ~1000 (far) and ~4500 (touching), and depends on the colour and material of the obstacle. They
+  look 40° to each side at most: **nothing senses the side of the robot next to the wheels**.
+- **A pose estimate at every step** (camera + odometry in the filter, or odometry alone when the camera
+  is hidden).
+- **A global path** and the map of the black obstacles, which the FSM can check.
 
 **What the course says a good obstacle avoidance method must take into account** (slide 8):
-*the sensor readings, the kinematics/dynamics of the robot, and the overall goal direction*. It should
-also run as an independent task at high frequency.
+*the sensor readings, the kinematics/dynamics of the robot, and the overall goal direction*.
 
 ---
 
@@ -41,132 +47,155 @@ also run as an independent task at high frequency.
 | Method (course slide) | How the robot leaves the obstacle | + | − in our project |
 |---|---|---|---|
 | **Ex. 1** – follow the obstacle, go to the goal when it is *visible* again (slide 23) | goal direction visible | very simple | local traps (slide 24); "visible" needs a long-range sensor, which the Thymio does not have |
-| **Ex. 2** – follow the obstacle, go to the goal as soon as its direction is *free*, bearing updated by odometry (slide 25) | goal direction free | simple, short detours, uses the pose we already have | trap with spiral/G-shaped obstacles (slide 26) |
-| **Pledge** – like ex. 2, but leave only when the angle turned is back to 0, not ±360° (slide 27) | goal direction free **and** turning counter = 0 | escapes the ex. 2 trap | longer detours; the counter must be integrated precisely over the whole avoidance |
-| **Ex. 3 (Bug1)** – circle the obstacle completely, leave at the point closest to the goal (slide 28) | after a full lap, at the closest point | complete: always finds the way if there is one | **always a full lap** of every obstacle: very slow on the Thymio (~30–60 s per obstacle), long odometry drift |
-| **Ex. 4 (Bug2)** – follow on one side, leave when crossing the start–goal line (slide 29) | on the start–goal line, closer to the goal | more efficient than Bug1; brings the robot back onto the planned line | needs the line, and the detour is longer than ex. 2 (it must go around to the line); inefficient cases remain |
-| **Local mapless potential field** – sensor readings as repulsive forces, goal as attractive force (slides 30, 69–72) | none: no states, the forces just add up | very little code, smooth trajectories | local minima → oscillations or dead-locks, incomplete, harder when the robot is not a point mass (slide 72); see §4 |
-
-A purely reactive sensor-to-motor mapping (Braitenberg-like weights or a small neural network) belongs
-to the same family as the potential field: it reacts to what the sensors see now and has no memory, so it
-has the same local minima.
+| **Ex. 2** – follow the obstacle, go to the goal as soon as its direction is *free* (slide 25) | goal direction free | short detours | following the boundary with the sensors: for a tight turn the obstacle is beside the wheels, where no sensor sees (§3) |
+| **Pledge** – like ex. 2, but leave only when the angle turned is back to 0 (slide 27) | goal direction free **and** turning counter = 0 | escapes the traps of concave obstacles | not needed: our obstacle is convex |
+| **Ex. 3 (Bug1)** – circle the obstacle completely, leave at the point closest to the goal (slide 28) | after a full lap | complete | **always a full lap**: twice as long as needed |
+| **Ex. 4 (Bug2)** – follow on one side, leave when crossing the start–goal line (slide 29) | back on the line | brings the robot back onto its path | general obstacles: needs a boundary follower; **ours: the boundary is a known circle** |
+| **Local mapless potential field** – sensor readings as repulsive forces, goal as attractive force (slides 30, 69–72) | none: no states | little code, smooth | local minima → dead-lock in front of an obstacle placed on the path (slide 72); see §5 |
 
 ---
 
-## 3. Our method: example 2 + rules for our set-up
+## 3. Our method: Bug2 around a known circle
 
-The algorithm (`LocalNavigator.step()`, called at every control step, ~10 Hz, no I/O):
+The algorithm (`LocalNavigator.step()`, called at every control step, ~10 Hz) is a small state machine, with
+the same structure as the course's solution of session 4 (a state variable, thresholds to change state, one
+behaviour per state):
 
-1. **Detect**: an obstacle is in the way when a front sensor exceeds its threshold. The outer sensors
-   need a closer obstacle, so passing *next to* an obstacle does not trigger an avoidance.
-2. **Choose the side** to go around (the course's strategies follow "always on the left (or right)"):
-   keep the obstacle on the side where the sensors see more of it, or, when it is centred, go around on
-   the side of the target. *Side memory:* if the robot hits an obstacle again just after leaving one, it
-   keeps the same side, so it cannot go back and forth between both sides.
-3. **Follow the obstacle**: proportional control of the wall-side sensors around a setpoint (~5 cm), and
-   pivot when something is in front. *Kinematics/body:* the side sensor looks 40° ahead and loses the wall
-   ~11 cm before the body has passed a corner. So at a corner the robot first drives straight ~13 cm,
-   then curves around it. Without this rule, the side of the robot hit the corners in simulation.
-4. **Leave** (the ex. 2 rule, written with the pose): leave when the **bearing to the target is no longer
-   on the obstacle side** (target ahead or on the free side) **and the front sensors see nothing**.
-   From there, heading for the target moves *away* from the obstacle.
-5. **Hand over to global navigation**: the step where the avoidance ends returns `finished`. The main
-   loop **adds the obstacle seen to the map** (convex hull of the points where the proximity sensors saw
-   it) and **replans from the current pose**, because the detour may have passed some waypoints, and
-   because the obstacle may close the passage of the old path (without it on the map, the new path would go
-   through it again). This answers the course pitfall *"how to go back to global navigation"*.
-6. **Waypoint under the obstacle** (the other course pitfall): the ex. 2 rule never fires, because the
-   waypoint stays on the obstacle side. We detect it in two ways:
-   - the robot came within 25 cm of the waypoint and is moving away from it again;
-   - it made a full lap of the obstacle (the Bug1 idea, used only as a detector).
+```
+IDLE --(a front sensor sees the cylinder)--> TURN --(cylinder on the side)--> AROUND
+ ^                                                                              |
+ +---------(back on its line, behind the cylinder: finished = True)-------------+
+```
 
-   Then the avoidance ends (`target_blocked`): the obstacle is added to the map and the path replanned;
-   the waypoint, now inside the grown obstacle, is no longer in the graph.
-7. **Dead end**: after 2.5 m (or 90 s) of following, give up and replan.
+1. **Detect** (`IDLE`): a front sensor reads more than 2400 (outer sensors: 3000), about 60 mm. Far enough
+   to turn on the spot without touching it (the front of the robot sweeps 80 mm around the wheel axle).
+   The reading gives the distance to the surface; with the known radius, **the position of the centre**.
+2. **Turn on the spot** (`TURN`), away from the cylinder, until its centre is at 90° on the side. While the
+   robot turns, its sensors sweep across the cylinder and see more points of its surface: the centre is
+   re-estimated as the point at 65 mm from all of them (each point "votes" for the place 65 mm behind it; the
+   votes are averaged). Seen from the side, a single reading is up to ~2 cm off; with the votes, at most
+   ~13 mm in simulation. Only the real readings are used here, never the FSM's virtual ones (§4).
+   **Side**: where the sensors read less (the free side). The FSM also checks with the map that the half
+   circle on that side stays clear of the black obstacles and of the arena edges; otherwise the other side;
+   if neither has room, the robot only turns (towards the cylinder) and gives up: the FSM plans another way (§4).
+3. **Go around** (`AROUND`): drive on a circle of radius 145 mm (from the centre to the wheel axle). **Why with
+   the pose and not with the sensors:** for a tight circle the cylinder is beside the wheels, where no sensor
+   sees. The circle is followed like a line: the centre must stay at 90° on the side, a bit more to the front
+   when the robot is too far (it comes closer), plus the steering of a circle of that radius. Safety: if a front
+   sensor sees the cylinder closer than ~35 mm anyway, the circle is widened by 10 mm.
+4. **Leave**: when the robot has turned past its original direction by **the angle it turned away in step 2**.
+   It is then back on the line it was following, behind the cylinder (a mirror image of where it started).
+   Head-on: 90° away, then 180° around: **half a circle**. Cylinder to the side: it turned less, it goes less
+   far around, and it is also back on its line.
+5. **Hand over**: `finished = True`, with the estimated centre. The FSM adds the whole cylinder to its map (a
+   circle of 65 mm around that centre: the sensors only saw part of it), then resumes the old path (the robot
+   is back on it) or replans from the current pose. If the waypoint was on the cylinder (closer than 131 mm to
+   its centre), `target_blocked = True`: the FSM replans instead of resuming.
 
-**How it meets slide 8:** it uses the *sensor readings* (detection, wall following), the *kinematics*
-of the robot (differential-drive commands, body shape at corners), and the *goal direction* (side choice,
-leave rule). It runs at every control step.
+**How tight:** the gap between the robot and the cylinder is radius − 65 − 56 (half the robot's width).
 
-**In simulation** (`src/local_navigation/simulation.py`, 12 scenarios: boxes head-on/offset/rotated, wide wall,
-cylinders, two obstacles, waypoint under the obstacle):
-- 12/12 runs without noise and 36/36 with sensor noise reach the target without collision;
-- the smallest gap between the robot and an obstacle is 16 mm (median 23 mm).
+| Circle radius | Computed gap | Simulation, normal noise: min / median gap | Strong noise: min gap | Collisions |
+|---|---|---|---|---|
+| 135 mm | 14 mm | 3 / 6 mm | −5 mm | 3 |
+| 140 mm | 19 mm | 8 / 11 mm | −1 mm | 1 |
+| **145 mm** | **24 mm** | **13 / 16 mm** | **4 mm** | **0** |
+| 150 mm | 29 mm | 18 / 21 mm | 9 mm | 0 |
 
-The real-robot results come from `notebooks/local_navigation_test.ipynb`.
+(Normal noise: proximity readings ± 60, pose ± 5 mm / 1.7°; strong: ± 120, ± 10 mm / 3°. 5 scenarios × 3
+seeds.) **145 mm is the tightest radius with no collision**; the simulated gap is ~8 mm smaller than computed,
+because the wide beam of the sensors makes the surface look a bit closer, so the centre is placed a bit too
+close. On the robot: start at 145, go to 150 if it ever touches.
+
+**How far from the path:** at most about the radius (145 mm) during the half circle, then the robot is back
+on its line. This is what keeps it off the black obstacles beside the path, together with the FSM's check of
+the half circle against the map.
+
+**In simulation** (`simulation.py`, 9 scenarios: head-on, 40 and 90 mm to the side, grazing, diagonal path,
+two cylinders, waypoint behind or on the cylinder; and 25 positions from 12 cm on one side of the path to
+12 cm on the other):
+- all runs reach the target without collision, with and without noise;
+- smallest gap 13 mm with normal noise (two cylinders), 16 mm head-on; 14–41 mm over the 25 positions
+  (larger to the side);
+- the whole FSM (global path + motion control + this local navigation) reaches the goal past a cylinder
+  on its path; with a cylinder closing a passage next to a black obstacle (120 or 145 mm left), it takes the
+  other passage and keeps 22 mm from the black obstacle.
+
+**How it meets slide 8:** *sensor readings* (detection, centre of the cylinder, side, safety), *kinematics*
+(turn on the spot, circle of a radius the differential drive can follow, body size in the radius), *goal
+direction* (the robot comes back to the line towards its waypoint).
 
 ---
 
-## 4. Why not the potential field
+## 4. The 2D obstacles of the map and the arena edges
+
+The black obstacles are flat: the proximity sensors do not see them. Two things keep the half circle off them:
+- **The FSM's virtual readings** (Baptiste): while the local navigation decides and avoids, the FSM adds the
+  readings the sensors *would* give if the black obstacles and the arena edges were walls. They count in the
+  side choice (the side where the sensors read less).
+- **The FSM's check of the half circle** (`RobotFSM._half_circle_free`): the sensors only see ~11 cm, the
+  half circle goes 14.5 cm to the side. So before it starts, the FSM checks, with the map, the robot's body
+  every 15° along the half circle on the chosen side; if it would touch a black obstacle or leave the arena,
+  the other side is taken; if neither has room, the robot turns towards the cylinder (its front clears it:
+  it was detected far enough) and gives up; the cylinder is added to the map and the FSM plans another way
+  (simulation: a cylinder closing a passage next to a black obstacle → the robot takes the other passage).
+- **The virtual readings never locate the cylinder**: on a test, a black obstacle's virtual reading was stronger
+  than the cylinder's real one and placed the centre 20 cm off. The FSM now also gives the real readings
+  (`real_prox`): the cylinder is detected and located with them only.
+
+On presentation day, keep the cylinders ~15–20 cm from the black obstacles so that both sides have room.
+
+---
+
+## 5. Why not the potential field
 
 The course itself lists its main weakness: *"local minima problem exists → can result in oscillations
 or dead-locks"*, *"usually incomplete"*, *"more complex if the robot cannot be considered as a point
-mass"* (slide 72). It also notes the *"problem of combination between attraction to a target and
-repulsion from the obstacles"* (slide 30). In our project these weaknesses hit the most likely demo
-situations:
+mass"* (slide 72), and the *"problem of combination between attraction to a target and repulsion from the
+obstacles"* (slide 30). In our project:
 
-- **An obstacle placed straight on the path**, with the target right behind it. The attraction points
-  forward and the repulsion straight back. Their sum has no sideways part, so the robot slows down and
-  stops or wobbles in front of the obstacle (dead-lock). This is exactly what happens when someone puts
-  a box on the path during the demo.
-- **Wide obstacles**: the same thing over a larger area. The robot slides back and forth along the
-  obstacle instead of going around it.
-- **Short-range sensors**: with the Thymio's ~10 cm range, the repulsion is zero until the obstacle is
-  very close, then grows fast. The result is late, sharp reactions. And nothing senses the side of the
-  robot next to the wheels, so the field cannot keep the body away from a corner it is passing.
-- **Tuning**: the result depends entirely on the balance between attraction and repulsion. Too much
-  attraction and the robot touches the obstacle; too much repulsion and it does not get past. The right
-  balance changes with the obstacle size and the approach angle.
-- **No explicit end**: the field never says *"the obstacle is passed"*. But our architecture needs that
-  moment, to add the obstacle to the map and replan (§3, points 5–6).
+- **A cylinder placed straight on the path**, the target right behind it: the attraction points forward and
+  the repulsion straight back. Their sum has no sideways part: the robot stops or wobbles (dead-lock), the
+  most likely demo situation.
+- **Short-range sensors**: the repulsion is zero until ~11 cm, then grows fast: late, sharp reactions; and
+  nothing senses the side of the robot next to the wheels.
+- **No explicit end**: the field never says *"the obstacle is passed"*, but the FSM needs that moment to
+  resume or replan the path.
 
-The usual fixes (a sideways force, a random push, a "stuck" detector, a fixed preferred side) add the
-states and rules that the method was supposed to avoid. A potential field with a fixed preferred side
-behaves a lot like obstacle following.
-
-**What we give up:** the potential field is shorter to write and gives smoother trajectories near
-small, round obstacles placed beside the path.
+**What we give up:** smoother trajectories, and obstacles of any shape (ours must be the cylinder).
 
 ---
 
-## 5. Why not Bug1, Bug2 or the Pledge algorithm
+## 6. Why not Bug1, the Pledge algorithm, or following the boundary with the sensors
 
-- **Bug1** (ex. 3) is the only complete one, but it circles **every** obstacle completely before leaving.
-  On the Thymio (~3 cm/s while following), that is 30–60 s per obstacle in a 3-minute demo, and the
-  odometry drifts during the lap when the camera is hidden. We use its idea only to *detect* a blocked
-  waypoint (one full lap → the avoidance ends and the path is replanned).
-- **Bug2** (ex. 4) would be easy for us: the "start–goal line" is the current segment of the global path.
-  But it leaves the obstacle only when it is back on that line. Our rule leaves as soon as the way to the
-  target is free, which gives a shorter detour, and we replan anyway. Bug2 would only change the leave
-  condition in `local_navigator.py`; it is a possible variant if we want the robot to come back exactly
-  onto the planned path.
-- **Pledge** fixes the trap of ex. 2 with G/spiral-shaped obstacles. We do not need it, because we choose
-  the local obstacles (see §6). We already integrate the angle turned during an avoidance (`turned`, used
-  for the lap detector), so the Pledge condition could be added to the leave rule if needed.
+- **Bug1** (ex. 3) circles the obstacle completely before leaving: a full circle instead of a half.
+- **Pledge** solves the traps of concave obstacles; ours is convex.
+- **Following the boundary with the sensors** (ex. 2, our first version): it works with obstacles of any
+  shape, but it cannot be tight: the side sensors look 40° forward, so the robot must stay ~5 cm away to keep
+  seeing the obstacle, and it needed many extra rules (corners, side memory, lap detection). Knowing the
+  shape, the circle is followed with the pose, tighter, and with a simpler code: one state machine with 4
+  states, no rules for corners, side memory or laps (180 lines of code with the kidnapping, instead of 215).
 
 ---
 
-## 6. Known limitations
+## 7. Known limitations
 
-- **Concave (U-, G- or spiral-shaped) local obstacles** can trap ex. 2 (slide 26), and so our method too.
-  The course pitfalls say local navigation *"does not need to be very generic, can be simplified and
-  customized to a choice of environment"*. So **we choose simple convex local obstacles** (boxes,
-  cylinders, ~10–20 cm). Large concave shapes are only global obstacles, which the planner avoids.
-  Safety nets: side memory, and the dead-end limit → replan.
-- **Sensor readings depend on the obstacle** (colour, material). The reading/distance table and the
-  thresholds are measured on the obstacles used for the demo (`local_navigation_test.ipynb`, section 4).
-- **Global obstacles must never reach the sensors**: they are flat, or the planner's safety margin is
-  larger than the sensor range.
-- **The leave rule relies on the pose**. When the camera is hidden, the odometry drift during one
-  avoidance (< 1 m) is small compared with the 6° leave margin.
+- **Only our cylinder**: an obstacle of another size is circled at the wrong distance (a larger one could
+  be touched). We use only the printed cylinders.
+- **The gap depends on the sensor table**: the centre is placed from the readings. The reading/distance
+  table is measured on the printed cylinder (`local_navigation_test.ipynb`, section 4).
+- **The circle relies on the pose**: with the camera hidden, the odometry drifts by a few mm during one half
+  circle (~15 s), small compared with the gap.
+- **Two cylinders closer than ~30 cm**: the second one can be met during the half circle around the first; the
+  safety (widening) and the next avoidance handle it, but the robot then strays more from its path (~20 cm in
+  simulation).
 
 ---
 
-## 7. Place in the architecture
+## 8. Place in the architecture
 
 This follows the course's hybrid architecture (slide 6): deliberative path planning on top, reactive
-obstacle avoidance below, and a supervisory layer between them. Here the main loop's state machine is
-that layer: *follow path* ⇄ *avoid* → *replan*.
+obstacle avoidance below, and a supervisory layer between them: the FSM, *follow path* ⇄ *go around the
+cylinder* → *resume or replan*, plus *kidnapping* (ground sensors).
 
 ---
 
@@ -179,5 +208,3 @@ that layer: *follow path* ⇄ *avoid* → *replan*.
 - H. Abelson, A. diSessa, *Turtle Geometry*, MIT Press, 1980 (Pledge algorithm).
 - O. Khatib, "Real-time obstacle avoidance for manipulators and mobile robots", *International Journal
   of Robotics Research*, 1986 (potential field).
-- Y. Koren, J. Borenstein, "Potential field methods and their inherent limitations for mobile robot
-  navigation", *IEEE ICRA*, 1991.

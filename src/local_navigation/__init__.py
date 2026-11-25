@@ -1,7 +1,7 @@
-"""Local navigation: obstacle avoidance with the Thymio proximity sensors. See README.md."""
-from .config import LocalNavConfig
-from .local_navigator import (AVOIDING, IDLE, KIDNAPPED, LEFT, RIGHT, LocalCommand, LocalNavigator,
+"""Local navigation: go around the cylinder obstacles with the Thymio proximity sensors. See README.md."""
+from . import config
+from .local_navigator import (AROUND, IDLE, KIDNAPPED, LEFT, RIGHT, TURN, LocalCommand, LocalNavigator,
                               bearing_to)
 
-__all__ = ["LocalNavConfig", "LocalNavigator", "LocalCommand", "bearing_to",
-           "IDLE", "AVOIDING", "KIDNAPPED", "LEFT", "RIGHT"]
+__all__ = ["config", "LocalNavigator", "LocalCommand", "bearing_to",
+           "IDLE", "TURN", "AROUND", "KIDNAPPED", "LEFT", "RIGHT"]

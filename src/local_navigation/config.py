@@ -1,75 +1,64 @@
-"""Tuning constants of the local navigation (obstacle avoidance).
+"""Settings of the local navigation, made for OUR obstacle: a 3D-printed cylinder.
 
-All proximity values are raw Thymio `prox.horizontal` readings (0 = nothing, ~4500 = touching).
-All speeds are Thymio motor units (the calibration converts them to mm/s, ~0.35 mm/s per unit).
+All the physical obstacles of the project are the same cylinder (3 printed copies): radius 65 mm,
+height 45 mm, light matte plastic (it reflects the infrared of the proximity sensors well). Knowing its
+shape, the robot does not need to explore around it: it drives a circle around it (local_navigator.py).
 
-The thresholds were tuned in the simulator (src/local_navigation/simulation.py) with the sensor model of
-sensors.py. They must be checked on the real robot with notebooks/local_navigation_test.ipynb.
+Units: mm, rad, s. Sensor readings are raw prox.horizontal values (0 = nothing, ~1000 = 11 cm, ~4500 =
+touching). Speeds are Thymio motor units (x 0.35 = mm/s).
+The values were tuned in the simulator (simulation.py, test_local_navigation.py). Check them on the robot
+with notebooks/local_navigation_test.ipynb (section 4 measures the readings on the cylinder).
 """
-from dataclasses import dataclass
+import math
 
+# --- The obstacle and the robot ------------------------------------------------------------------------
+OBSTACLE_RADIUS = 65.0      # mm, the printed cylinder
+ROBOT_HALF_WIDTH = 56.0     # mm, the Thymio is 112 mm wide, wheel axle in the middle
+SPEED_FACTOR = 0.35         # mm/s per Thymio speed unit  } calibration of the robot, only used when no
+WHEELBASE = 94.6            # mm between the wheels       } pose is given (robot tested alone)
 
-@dataclass
-class LocalNavConfig:
-    # --- Detection: start avoiding when one front sensor exceeds its threshold -------------------
-    # prox.horizontal[0..4] = left, front-left, front, front-right, right. The outer sensors look 40°
-    # to the side, so they only trigger when really close: an obstacle we are passing by is not one
-    # we are about to hit.
-    enter_thresholds: tuple = (2500, 1900, 1700, 1900, 2500)
-    # A real reading is 0 or >= ~1000 (sensors.py): "below 1000" means "nothing within ~11 cm".
-    exit_threshold: float = 1000.0   # front sensors all below this = the way ahead is clear
+# --- 1. Detect the cylinder ------------------------------------------------------------------------------
+# Start when a front sensor (0 left, 1, 2 front, 3, 4 right) reads more than its threshold. 2400 ~ 60 mm in
+# front of the robot: far enough to turn on the spot without touching it (the front of the robot sweeps
+# 80 mm around the wheel axle), close enough not to start for a cylinder it would pass beside. The outer
+# sensors look 40 deg to the side: they only start the avoidance for a cylinder really close.
+DETECT_THRESHOLDS = (3000, 2400, 2400, 2400, 3000)
+EXIT_THRESHOLD = 1000       # front sensors all below this: nothing in front (a reading is 0 or >= ~1000)
 
-    # --- Wall following (written for "obstacle on the left", mirrored for the right) -------------
-    wall_setpoint: float = 1400.0    # wanted reading of the wall-side sensors (~50 mm gap)
-    wall_lost: float = 500.0         # below this (in practice: reading 0) the wall is lost: corner
-    front_block: float = 2600.0      # front reading above which we pivot in place
-    too_close: float = 3900.0        # front reading above which we back off
+# --- 2. Turn on the spot, away from it ---------------------------------------------------------------------
+PIVOT_SPEED = 80            # wheel speeds +80 / -80
+PIVOT_TOLERANCE = math.radians(5)   # stop turning when the centre of the cylinder is at 90 deg - this on the side
 
-    follow_speed: float = 90.0       # forward speed while following the wall
-    lost_speed: float = 70.0         # forward speed while curving around a corner
-    lost_turn: float = 35.0          # wheel speed difference / 2 while curving (radius ~ 90 mm)
-    # Sensor 0 looks 40° forward, so it loses the wall ~11 cm before the body has passed the corner:
-    # first drive straight this far, then curve (otherwise the side of the robot hits the corner).
-    corner_straight_mm: float = 130.0
-    speed_factor: float = 0.35       # mm/s per Thymio unit, only to estimate that distance
-    pivot_turn: float = 80.0         # wheel speed while pivoting away from a front obstacle
-    backup_speed: float = 50.0       # reverse speed when too close
-    k_wall: float = 60.0             # gain on the normalised wall error, too close (turn away)
-    k_wall_in: float = 15.0          # same, too far (turn towards the wall): gentler
-    k_front: float = 60.0            # gain pushing away from what is in front
-    max_turn: float = 90.0
+# --- 3. Go around it on a circle -----------------------------------------------------------------------------
+# Radius of the circle followed by the wheel axle, around the centre of the cylinder. The gap between the
+# robot and the cylinder is ORBIT_RADIUS - OBSTACLE_RADIUS - ROBOT_HALF_WIDTH = 145 - 65 - 56 = 24 mm.
+# Smaller = tighter (the robot moves away from its path by about ORBIT_RADIUS at most), but every error of
+# the pose or of the position estimated for the cylinder eats into the gap. To tune on the robot: lower it
+# 5 mm at a time while the robot never touches the cylinder.
+ORBIT_RADIUS = 145.0        # mm
+ORBIT_SPEED = 90            # forward speed on the circle (~32 mm/s)
+K_RADIUS = 0.01             # rad of steering per mm of radius error (too far: steer towards the centre)
+K_HEADING = 150.0           # wheel speed difference per rad of heading error
+MAX_TURN = 90               # limit of the steering (half the wheel speed difference)
+# Safety: while going around, a front sensor reading more than this means the circle is too tight (the
+# cylinder is not exactly where it was estimated): the circle is widened by WIDEN_STEP.
+TOO_CLOSE = 3300            # ~35 mm
+WIDEN_STEP = 10.0           # mm
 
-    # --- Leaving the obstacle --------------------------------------------------------------------
-    # With a pose and a target: leave when the target is no longer on the obstacle side
-    # (bearing on the free side, small margin) and nothing is in front.
-    leave_bearing: float = 0.10      # rad
-    min_avoid_dist: float = 15.0     # mm travelled before we may leave (not while pivoting)
-    max_avoid_dist: float = 2500.0   # mm; beyond this give up and ask for a replan (dead end)
-    # The target (waypoint) is under/against the obstacle: while following the wall we came within
-    # target_blocked_radius of it and are now moving away from it again (it was passed without being
-    # reachable), or we went once around the obstacle. Report it: the caller skips that waypoint.
-    # (A reachable target keeps getting closer until the leave rule fires.)
-    target_blocked_radius: float = 250.0   # mm
-    target_passed_margin: float = 30.0     # mm the distance must grow again above its minimum
-    max_lap_angle: float = 6.0             # rad of heading change while avoiding (~ one lap)
-    # Without a pose (reactive mode, robot tested alone): leave after this long with nothing seen.
-    clear_time: float = 1.0          # s
-    min_avoid_time: float = 1.0      # s
-    max_avoid_time: float = 90.0     # s
+# --- 4. Leave it -------------------------------------------------------------------------------------------------
+# The robot leaves when it has turned back past its original direction by the angle it turned away in step 2:
+# it is back on the line it was following, behind the cylinder (head-on: 90 deg away, half a circle around).
+MAX_AROUND_TIME = 60.0      # s, safety: give up and let the FSM replan
+# A waypoint closer than this to the centre of the cylinder cannot be reached (the wheel axle cannot get there):
+# when the avoidance ends, it is reported as target_blocked (the FSM then replans instead of resuming the path).
+BLOCKED_TARGET_DIST = OBSTACLE_RADIUS + ROBOT_HALF_WIDTH + 10.0   # 131 mm
 
-    # --- Side choice -----------------------------------------------------------------------------
-    w_sensor_side: float = 1.2       # weight of "which side the obstacle is on" in the sensors
-    w_bearing_side: float = 0.5      # weight of "which side the target is on"
-    side_memory_mm: float = 200.0    # re-entering within this distance of the last exit keeps the side
-    side_memory_s: float = 4.0       # same, in time, when there is no pose
+# --- 5. Kidnapping: the robot is picked up -------------------------------------------------------------------
+# prox.ground.delta (2 values): light reflected by the surface under the robot, 0..1023. High on the floor,
+# about 0 in the air. TODO measure on the arena (test notebook, section 5b): the threshold must be below the
+# readings on the black obstacles and markers, and above the readings in the air.
+GROUND_THRESHOLD = 50       # both ground sensors below this: no floor under the robot
+LIFTED_TIME = 0.2           # s without floor before kidnapping_detected (ignores a bump)
+ON_FLOOR_TIME = 1.0         # s back on the floor before kidnapping_finished (time for the camera to see it)
 
-    # --- Kidnapping: the robot is picked up (ground sensors) --------------------------------------
-    # prox.ground.delta (2 values, left and right): light reflected by the surface under the robot,
-    # 0..1023 (course tutorial). High on the floor, about 0 in the air.
-    ground_threshold: float = 50.0   # both sensors below this = no floor under the robot
-    lifted_time: float = 0.2         # s without floor before kidnapping_detected (ignores a bump)
-    on_floor_time: float = 1.0       # s back on the floor before kidnapping_finished: the robot is put
-                                     # down and still, and the camera and the filter relocalise it
-
-    default_dt: float = 0.1          # s, used when step() gets no dt and cannot measure it
-    # (prox.horizontal is updated at 10 Hz, so a 0.1 s control period uses every new reading)
+DEFAULT_DT = 0.1            # s, when step() gets no dt (prox.horizontal is updated at 10 Hz)

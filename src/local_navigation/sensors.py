@@ -9,8 +9,9 @@ Higher value = closer obstacle. Updated at 10 Hz (Thymio event `prox`). From the
 jumps from 0 to ~1000 when the obstacle comes into range. The range depends on the surface colour.
 
 The geometry and the table below are approximations used by the simulator and for documentation.
-TODO (real robot): measure the table with notebooks/local_navigation_test.ipynb (section 4: the demo
-obstacle at 1, 2, ... 13 cm from the front sensor) and replace PROX_TABLE.
+TODO (real robot): measure the table with notebooks/local_navigation_test.ipynb (section 4: the printed
+cylinder at 1, 2, ... 13 cm from the front sensor) and replace PROX_TABLE. The centre of the cylinder is
+estimated from these distances, so the gap kept around it depends on this table.
 """
 import numpy as np
 
@@ -51,17 +52,3 @@ def prox_to_distance(value):
     value = np.asarray(value, dtype=float)
     d = np.interp(value, PROX_TABLE_VAL[::-1], PROX_TABLE_MM[::-1])
     return np.where(value <= 0, np.inf, d)
-
-
-def as_prox_array(prox):
-    """Validate a prox.horizontal reading (list/tuple/array of 7 numbers)."""
-    p = np.asarray(prox, dtype=float).reshape(-1)
-    if p.size != N_SENSORS:
-        raise ValueError(f"prox.horizontal must have {N_SENSORS} values, got {p.size}")
-    return p
-
-
-def mirror(prox):
-    """Readings of the left/right mirrored robot: the same obstacle seen on the other side."""
-    p = as_prox_array(prox)
-    return p[[4, 3, 2, 1, 0, 6, 5]]

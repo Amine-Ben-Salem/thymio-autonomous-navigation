@@ -30,6 +30,7 @@ from ..vision.geometry import signed_area
 from ..vision.graph import grow_polygon
 from ..global_navigation import GlobalNavigator, global_path_find
 from ..local_navigation import LocalNavigator
+from ..local_navigation import config as local_config
 from ..local_navigation.sensors import SENSOR_POSES, prox_to_distance
 from ..local_navigation.simulation import World
 from ..motion_control import MotionController
@@ -246,6 +247,8 @@ class RobotFSM:
             virtual += arena_walls(world_map.width_mm, world_map.height_mm, inset=map_sensor_margin)
         self.map_world = World(virtual) if virtual else None
         self.last_virtual_prox = None      # virtual readings of the last step (None when not used)
+        if self.map_world is not None and hasattr(self.local_nav, "side_is_free"):
+            self.local_nav.side_is_free = self._half_circle_free   # local navigation picks a side with room
         self.global_nav = None
         self.state = State.INIT
         self.reason = ""
@@ -262,6 +265,23 @@ class RobotFSM:
             return proximity
         self.last_virtual_prox = self.map_world.prox(pose[:3])
         return list(np.maximum(np.asarray(proximity, dtype=float), self.last_virtual_prox))
+
+    def _half_circle_free(self, center, side, radius, heading):
+        """Room for the local navigation's half circle around a cylinder: on this side ("left": cylinder kept on
+        the robot's left, the robot passes on its right), the robot body stays clear of the map obstacles and of
+        the arena edges (the virtual walls of map_world, grown by MAP_SENSOR_MARGIN_MM). Checked every 15 deg."""
+        cx, cy = center
+        r = radius + 5.0                      # the robot reaches the circle from slightly outside it
+        for k in range(13):
+            if side == "left":                # counter-clockwise, from the robot's side of the cylinder
+                a = heading + pi + k * pi / 12
+                pose = (cx + r * np.cos(a), cy + r * np.sin(a), a + pi / 2)
+            else:                             # clockwise
+                a = heading + pi - k * pi / 12
+                pose = (cx + r * np.cos(a), cy + r * np.sin(a), a - pi / 2)
+            if self.map_world.clearance(pose) < 0:
+                return False
+        return True
 
     def _set_detected(self, detected):
         """Planning map = map of the vision + the detected obstacles."""
@@ -308,7 +328,7 @@ class RobotFSM:
         """Neither ground sensor sees the floor (same threshold as the kidnapping detection)."""
         if ground is None:
             return False
-        threshold = getattr(getattr(self.local_nav, "cfg", None), "ground_threshold", 50.0)
+        threshold = local_config.GROUND_THRESHOLD
         return bool(np.all(np.asarray(ground, dtype=float) < threshold))
 
     @staticmethod
@@ -399,7 +419,7 @@ class RobotFSM:
         local = self.local_nav.step(
             self._proximity_with_map(proximity, pose), pose, target, dt,
             can_skip=not final_target and self._target_blocked_possible(target),
-            ground=ground,
+            ground=ground, real_prox=proximity,      # the cylinder is located with the real readings only
         )
 
         # While avoiding, remember where the (real) sensors see the obstacle: strong readings, reliable pose
@@ -453,6 +473,13 @@ class RobotFSM:
         # Local avoidance completed: add the obstacle seen to the map, then replan around it
         if local.finished:
             before = self.detected_points
+            # The obstacles are the project's cylinder, of known radius: add the whole circle around the centre
+            # estimated by the local navigation (the sensors only saw part of it)
+            center = getattr(local, "center", None)
+            if self.remember_obstacles and center is not None:
+                a = np.linspace(0, 2 * pi, 24, endpoint=False)
+                r = local_config.OBSTACLE_RADIUS
+                self._seen_points.append(np.c_[center[0] + r * np.cos(a), center[1] + r * np.sin(a)])
             added = self._remember_seen_obstacles() if self.remember_obstacles else False
             # Normal end (the way to the target is free): follow the old path again if it still is. Replanning
             # the whole path could pick a long detour for an obstacle already passed.
