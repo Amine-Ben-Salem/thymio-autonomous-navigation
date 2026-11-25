@@ -26,34 +26,41 @@ DETECT_THRESHOLDS = (3000, 2400, 2400, 2400, 3000)
 EXIT_THRESHOLD = 1000       # front sensors all below this: nothing in front (a reading is 0 or >= ~1000)
 
 # --- 2. Turn on the spot, away from it ---------------------------------------------------------------------
-PIVOT_SPEED = 80            # wheel speeds +80 / -80
-PIVOT_TOLERANCE = math.radians(5)   # stop turning when the centre of the cylinder is at 90 deg - this on the side
+# Turn until the robot points along the tangent to the circle of step 3 (head-on: about 40 deg).
+PIVOT_SPEED = 120           # wheel speeds +120 / -120 (also for the last turn, step 5)
+PIVOT_TOLERANCE = math.radians(5)   # stop turning this much before the tangent (and before the start heading)
 
-# --- 3. Go around it on a circle -----------------------------------------------------------------------------
-# Radius of the circle followed by the wheel axle, around the centre of the cylinder. The gap between the
-# robot and the cylinder is ORBIT_RADIUS - OBSTACLE_RADIUS - ROBOT_HALF_WIDTH = 145 - 65 - 56 = 24 mm.
-# Smaller = tighter (the robot moves away from its path by about ORBIT_RADIUS at most), but every error of
-# the pose or of the position estimated for the cylinder eats into the gap. To tune on the robot: lower it
-# 5 mm at a time while the robot never touches the cylinder.
-ORBIT_RADIUS = 145.0        # mm
-ORBIT_SPEED = 90            # forward speed on the circle (~32 mm/s)
-K_RADIUS = 0.01             # rad of steering per mm of radius error (too far: steer towards the centre)
+# --- 3. Go around it: straight onto a circle, along it -----------------------------------------------------------
+# Circle followed by the wheel axle, around the centre of the cylinder. ORBIT_GAP is the planned gap between
+# the side of the robot and the cylinder: ORBIT_RADIUS = 65 + 56 + ORBIT_GAP. Smaller = tighter (the robot
+# moves away from its path by about ORBIT_RADIUS at most), but every error of the pose or of the position
+# estimated for the cylinder eats into the gap. Simulation at these speeds (7 scenarios x 3 seeds, pose noise
+# 5 mm / 1.7 deg, sensor noise 60): gap 10 -> smallest gap seen 1 mm, 15 -> 6 mm (median 10), 20 -> 12 mm.
+# To tune on the robot: lower it 5 mm at a time while the robot never touches the cylinder. Never below 0
+# (the wheels then touch it by design). The circle cannot be smaller than 65 + 56 = 121 mm anyway.
+ORBIT_GAP = 15.0            # mm
+ORBIT_RADIUS = OBSTACLE_RADIUS + ROBOT_HALF_WIDTH + ORBIT_GAP   # 136 mm
+ORBIT_SPEED = 150           # forward speed onto and on the circle, and back to the line (~53 mm/s)
+K_RADIUS = 0.02             # rad of steering per mm of radius error, close to the circle (too far: towards it)
 K_HEADING = 150.0           # wheel speed difference per rad of heading error
 MAX_TURN = 90               # limit of the steering (half the wheel speed difference)
 # Safety: while going around, a front sensor reading more than this means the circle is too tight (the
-# cylinder is not exactly where it was estimated): the circle is widened by WIDEN_STEP.
-TOO_CLOSE = 3300            # ~35 mm
+# cylinder is not exactly where it was estimated): the circle is widened by WIDEN_STEP, MAX_WIDEN in all.
+TOO_CLOSE = 4300            # ~13 mm (on a correct circle with a 10 mm gap, the outer sensor reads ~3800)
 WIDEN_STEP = 10.0           # mm
+MAX_WIDEN = 30.0            # mm
 
-# --- 4. Leave it -------------------------------------------------------------------------------------------------
-# The robot leaves when it has turned back past its original direction by the angle it turned away in step 2:
-# it is back on the line it was following, behind the cylinder (head-on: 90 deg away, half a circle around).
-MAX_AROUND_TIME = 60.0      # s, safety: give up and let the FSM replan
+# --- 4. Back to the line, 5. same heading as before ------------------------------------------------------------
+# The robot leaves the circle when it has turned back past its original direction by the angle it turned away
+# in step 2: it then points at the mirror of its start point, on its line behind the cylinder. It drives there
+# straight (closer than BACK_TOLERANCE, or past it), then turns on the spot to the heading it had at the start.
+BACK_TOLERANCE = 15.0       # mm
+MAX_AROUND_TIME = 60.0      # s, safety: give up and let the FSM replan (whole avoidance)
 # A waypoint closer than this to the centre of the cylinder cannot be reached (the wheel axle cannot get there):
 # when the avoidance ends, it is reported as target_blocked (the FSM then replans instead of resuming the path).
 BLOCKED_TARGET_DIST = OBSTACLE_RADIUS + ROBOT_HALF_WIDTH + 10.0   # 131 mm
 
-# --- 5. Kidnapping: the robot is picked up -------------------------------------------------------------------
+# --- 6. Kidnapping: the robot is picked up -------------------------------------------------------------------
 # prox.ground.delta (2 values): light reflected by the surface under the robot, 0..1023. High on the floor,
 # about 0 in the air. TODO measure on the arena (test notebook, section 5b): the threshold must be below the
 # readings on the black obstacles and markers, and above the readings in the air.

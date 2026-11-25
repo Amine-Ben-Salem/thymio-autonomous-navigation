@@ -91,7 +91,8 @@ def track_updates(node):
     _UPDATES[id(node)] = 0
 
     def on_variables(_node, _variables):
-        _UPDATES[id(node)] += 1
+        if id(node) in _UPDATES:          # messages can still arrive after disconnect() has removed the node
+            _UPDATES[id(node)] += 1
 
     node.add_variables_changed_listener(on_variables)
 

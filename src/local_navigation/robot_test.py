@@ -39,7 +39,7 @@ from src.robot.connection import load_driver  # noqa: F401  (used by notebooks/l
 
 ROOT = Path(__file__).resolve().parents[2]
 DT = 0.1             # s, control period. prox.horizontal is updated at 10 Hz ("prox" event), no use going faster
-CRUISE = 120         # Thymio units when no obstacle
+CRUISE = 200         # Thymio units when no obstacle (~70 mm/s)
 GOAL_TOL = 30        # mm
 DEADBAND = 10        # measured speeds below this are 0 (Thymio units)
 

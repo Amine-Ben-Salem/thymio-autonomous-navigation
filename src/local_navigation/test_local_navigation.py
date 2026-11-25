@@ -11,7 +11,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # repository root, to import src/
 
-from src.local_navigation import AROUND, IDLE, LEFT, RIGHT, TURN, LocalNavigator, config  # noqa: E402
+from src.local_navigation import ALIGN, AROUND, BACK, IDLE, LEFT, RIGHT, TURN, LocalNavigator, config  # noqa: E402
 from src.local_navigation.sensors import distance_to_prox, prox_to_distance  # noqa: E402
 from src.local_navigation.simulation import (SCENARIOS, World, cylinder, goto_command, move, run,  # noqa: E402
                                              run_scenario)
@@ -62,25 +62,35 @@ def test_all_scenarios_reach_the_target_without_touching_the_cylinder():
         for kwargs in ({}, dict(NOISY, seed=1), dict(NOISY, seed=2)):
             r = run_scenario(name, **kwargs)
             assert r.reached and not r.collided, (name, kwargs, r.events)
-            assert r.min_clearance > 8, (name, kwargs, round(r.min_clearance, 1))
+            assert r.min_clearance > 3, (name, kwargs, round(r.min_clearance, 1))   # planned gap 15 mm
             assert r.active.any(), name
 
 
-def test_head_on_is_half_a_circle_that_ends_back_on_the_line():
+def test_head_on_ends_back_on_the_line_behind_it_with_the_start_heading():
     nav = LocalNavigator()
     pose, gap = drive_until_finished(World([cylinder(400, 0)]), nav)
-    assert math.radians(80) < nav.turned_away < math.radians(100)        # turned ~90 deg away
-    assert abs(pose[1]) < 25 and pose[0] > 400                           # back on its line, behind it
-    assert math.degrees(abs(nav.turned)) > 75                            # facing sideways: 180 deg around
-    assert gap > 12
+    assert math.radians(30) < nav.turned_away < math.radians(55)         # turned to the tangent, ~40 deg
+    assert abs(pose[1]) < 25 and pose[0] > 500                           # back on its line, behind it
+    assert abs(math.degrees(pose[2])) <= 6                               # same heading as before
+    assert gap > 5
 
 
-def test_offset_cylinder_mirror_exit_also_ends_back_on_the_line():
+def test_offset_cylinder_also_ends_back_on_the_line_with_the_start_heading():
     for offset in (-90, -40, 40, 90):
         nav = LocalNavigator()
         pose, gap = drive_until_finished(World([cylinder(400, offset)]), nav)
-        assert abs(pose[1]) < 30 and pose[0] > 400, (offset, pose)
-        assert gap > 12, (offset, gap)
+        assert abs(pose[1]) < 30 and pose[0] > 450, (offset, pose)
+        assert abs(math.degrees(pose[2])) <= 6, (offset, pose)
+        assert gap > 5, (offset, gap)
+
+
+def test_diagonal_path_ends_on_the_diagonal_with_its_heading():
+    heading = math.atan2(230, 400)
+    nav = LocalNavigator()
+    pose, _ = drive_until_finished(World([cylinder(400, 0)]), nav, pose=(0.0, -230.0, heading),
+                                   target=(800.0, 230.0))
+    off_line = -(pose[0] - 0.0) * math.sin(heading) + (pose[1] + 230.0) * math.cos(heading)
+    assert abs(off_line) < 30 and abs(math.degrees(pose[2] - heading)) <= 6, pose
 
 
 def test_robot_never_strays_more_than_the_circle_radius_from_its_path():
@@ -161,7 +171,7 @@ def test_without_pose_it_goes_around_with_its_own_dead_reckoning():
     assert not r.collided and ends and "back on its line" in ends[0], r.events
 
 
-def test_state_goes_idle_turn_around_idle():
+def test_state_goes_idle_turn_around_back_align_idle():
     nav, world, pose, seen = LocalNavigator(), World([cylinder(400, 0)]), START, []
     for _ in range(500):
         cmd = nav.step(world.prox(pose), pose, TARGET, 0.1)
@@ -170,7 +180,7 @@ def test_state_goes_idle_turn_around_idle():
         if cmd.finished:
             break
         pose = move(pose, *((cmd.left, cmd.right) if cmd.active else (110, 110)), 0.1)
-    assert seen == [IDLE, TURN, AROUND, IDLE], seen
+    assert seen == [IDLE, TURN, AROUND, BACK, ALIGN, IDLE], seen
 
 
 def test_whole_fsm_goes_around_a_cylinder_on_its_path():
