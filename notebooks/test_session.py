@@ -231,12 +231,12 @@ def test_old_sensor_values_are_not_used_at_the_start(session, monkeypatch):
     robot, views, tmp_path, disconnected = session
     seen = {}
     starts = []                                      # where each avoidance starts (the map is not changed in main.py)
-    original_start = LocalNavigator.start
+    original_plan = LocalNavigator.plan
 
-    def recording_start(self, real, prox, pose, target):
+    def recording_plan(self, real, prox, pose, target):
         starts.append(pose)
-        return original_start(self, real, prox, pose, target)
-    monkeypatch.setattr(LocalNavigator, "start", recording_start)
+        return original_plan(self, real, prox, pose, target)
+    monkeypatch.setattr(LocalNavigator, "plan", recording_plan)
 
     async def user():
         await until(lambda: views)

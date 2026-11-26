@@ -247,8 +247,8 @@ class RobotFSM:
             virtual += arena_walls(world_map.width_mm, world_map.height_mm, inset=map_sensor_margin)
         self.map_world = World(virtual) if virtual else None
         self.last_virtual_prox = None      # virtual readings of the last step (None when not used)
-        if self.map_world is not None and hasattr(self.local_nav, "side_is_free"):
-            self.local_nav.side_is_free = self._half_circle_free   # local navigation picks a side with room
+        if self.map_world is not None and hasattr(self.local_nav, "path_is_free"):
+            self.local_nav.path_is_free = self._path_free   # local navigation picks a side with room
         self.global_nav = None
         self.state = State.INIT
         self.reason = ""
@@ -266,21 +266,18 @@ class RobotFSM:
         self.last_virtual_prox = self.map_world.prox(pose[:3])
         return list(np.maximum(np.asarray(proximity, dtype=float), self.last_virtual_prox))
 
-    def _half_circle_free(self, center, side, radius, heading):
-        """Room for the local navigation's half circle around a cylinder: on this side ("left": cylinder kept on
-        the robot's left, the robot passes on its right), the robot body stays clear of the map obstacles and of
-        the arena edges (the virtual walls of map_world, grown by MAP_SENSOR_MARGIN_MM). Checked every 15 deg."""
-        cx, cy = center
-        r = radius + 5.0                      # the robot reaches the circle from slightly outside it
-        for k in range(13):
-            if side == "left":                # counter-clockwise, from the robot's side of the cylinder
-                a = heading + pi + k * pi / 12
-                pose = (cx + r * np.cos(a), cy + r * np.sin(a), a + pi / 2)
-            else:                             # clockwise
-                a = heading + pi - k * pi / 12
-                pose = (cx + r * np.cos(a), cy + r * np.sin(a), a - pi / 2)
-            if self.map_world.clearance(pose) < 0:
-                return False
+    def _path_free(self, points):
+        """Room for the local navigation's path around an object: driving through these points (the robot's
+        position, then P1, P2, Q), the robot body stays clear of the map obstacles and of the arena edges (the
+        virtual walls of map_world, grown by MAP_SENSOR_MARGIN_MM). Checked every 15 mm along each leg, not at
+        the robot's own position (it may already be close to one)."""
+        for (x0, y0), (x1, y1) in zip(points, points[1:]):
+            heading = np.arctan2(y1 - y0, x1 - x0)
+            n = max(1, int(np.hypot(x1 - x0, y1 - y0) / 15.0))
+            for k in range(1, n + 1):
+                pose = (x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, heading)
+                if self.map_world.clearance(pose) < 0:
+                    return False
         return True
 
     def _set_detected(self, detected):

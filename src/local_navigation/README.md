@@ -1,43 +1,85 @@
-# Local navigation
+# Local navigation: around the object with turns and straight lines
 
 Go around the **physical obstacles** placed on the robot's path during the run. They are not on the camera's
-map, and they are always the same object: **our 3D-printed cylinder** (3 copies), radius 65 mm, height
-45 mm, light matte plastic. The black obstacles of the map are flat: the global path avoids them, the proximity
-sensors never see them.
+map, and they are always the same object: **our cylinder, 65 mm diameter**. The black obstacles of the map are
+flat: the global path avoids them, the proximity sensors never see them.
 
-Why this method, compared with those of the course: `docs/local_navigation_method.md`.
+When a front sensor sees the object, the robot leaves its path with turns on the spot and straight lines only,
+drives past the object, comes back onto its path behind it, and turns along the path again. Then the FSM
+follows the path again. Why this method, compared with those of the course: `docs/local_navigation_method.md`.
 
-## The idea: the shortest way around the cylinder
+![The path, head-on](../../docs/figures/local_nav_v2_drawing.jpg)
 
-Knowing the obstacle, the robot does not need to explore around it. Same structure as the course's solution of
-session 4: a state variable, thresholds to change state, one behaviour per state. The path: straight onto a
-circle around the cylinder (tangent), along it, straight back to the line at 60° or more, and a turn on the spot
-to the direction of the line. The line is the global path: from where the cylinder was seen to the waypoint.
+## The head-on case (the drawing)
 
 ```
-IDLE --(a front sensor sees the cylinder)--> TURN --(pointing along the tangent)--> AROUND
- ^                                                                                    |
- |                                             (turned back by as much as it turned away, and >= 60°)
- |                                                                                    v
- +--(heading along the path: finished = True)-- ALIGN <--(on the path, behind it)-- BACK --+
-any state --(ground sensors: lifted)--> KIDNAPPED --(1 s back on the floor)--> IDLE
+C ------------ a ------------ O ------------ a ------------ Q        (the robot's line)
+  \ alpha                                           alpha /
+ x  \                                                   /  x
+      P1 ---------------------- 2y ------------------- P2
 ```
 
-1. **IDLE**: the FSM's motion control drives. A front sensor reads more than 2400 (~60 mm): the reading gives
-   the distance to the cylinder, so (radius known) the position of its **centre**.
-2. **TURN** on the spot, away from it, until the robot points along the **tangent** to the circle of radius
-   `ORBIT_RADIUS` around the centre (head-on: about 40°, not 90°). While turning, the sensors sweep across the
-   cylinder: the centre is re-estimated from all the points seen (the point 65 mm from all of them).
-   Side: where the sensors read less; the FSM checks with the map that the half circle on that side has room.
-3. **AROUND**: drive straight along the tangent onto the circle, then along it. The cylinder is then beside
-   the wheels, where no sensor sees: the circle is followed **with the pose** (camera + filter), not with the
-   sensors; the points the sensors still see keep refining the centre. Safety: a front sensor reading more
-   than `TOO_CLOSE` widens the circle. Leave the circle when the robot has turned past its original direction
-   by the angle it turned away in step 2 and at least by `RETURN_ANGLE` (60°), or when it is on the line.
-4. **BACK**: drive straight to the line (at least at `MIN_APPROACH`, 20°), until on it and behind the cylinder.
-5. **ALIGN**: turn on the spot to the direction of the line. `finished = True`.
-6. **KIDNAPPED**: both ground sensors see no floor for 0.2 s → `kidnapping_detected`; back on the floor 1 s →
-   `kidnapping_finished` (the FSM replans).
+- C: where the robot turns, its front `Z` from the object; O: the centre of the object.
+- a = 80 (axle to front) + Z + 32.5 (radius).
+- The sidestep h = 32.5 (radius) + `SIDE_GAP` + 56 (half the robot).
+- x = h / sin(alpha), y = a − x·cos(alpha).
+
+The 7 moves: turn alpha, forward x, turn back, forward 2y, turn alpha, forward x, turn back. With the settings
+of `config.py` (Z = 20 mm, SIDE_GAP = Z, alpha = 70°): x = 115.5 mm, y = 93.0 mm. Change `Z`, `ALPHA` and
+`SIDE_GAP`; `X` and `Y` are computed from them.
+
+## How it is done: three points, then turn / go straight
+
+When the object is seen, `plan()` computes once the three corners of the path, P1, P2 and Q, in map
+coordinates. Then the state machine repeats two moves: **TURN** on the spot until facing the next point,
+**FORWARD** straight to it (a small steering correction keeps it straight). After Q, **ALIGN** turns along the
+path, and the avoidance is finished.
+
+```
+IDLE --(object seen: plan())--> TURN --(facing the point)--> FORWARD --(point reached)--> TURN (next point)
+                                                                     --(Q reached)--> ALIGN --> IDLE, finished
+any state --(no floor under the robot)--> KIDNAPPED --(1 s back on the floor)--> IDLE
+```
+
+Why points and not "turn 70°, go 116 mm": the robot stops ~2 cm after it sees the object, and its turns and
+distances are never exact. Going to a point corrects that at each move, and head-on it gives exactly the
+moves of the drawing.
+
+## When the object is not straight ahead
+
+The same shape, with a sidestep measured from where the object really is.
+
+1. **Where the object is.** Each front sensor that sees it gives a point of its surface (its reading → a
+   distance, along the sensor's direction); the centre is one radius further. These estimates are averaged,
+   weighted by the readings (a closer sensor reads more and is more accurate). During the first turn the
+   sensors sweep across the object: their estimates are added, and the three points are recomputed. Then the
+   object is placed in the frame of the line: `ahead` mm along it and `beside` mm to its left.
+2. **Which side.** The side where the sensors read less (left = sensors 0 + 1, right = 3 + 4, a difference of
+   more than 300; the FSM's virtual readings of the black obstacles count too). If they read about the same:
+   away from the object (object to the left: pass on the right). Head-on: **the right**. Then the map is
+   checked (below).
+3. **How far to the side.** The robot must drive past at `SIDESTEP` from the centre, so from its line it goes
+   `beside + side × SIDESTEP`: an object already to the left needs a smaller sidestep to the right, a larger one
+   to the left. At least 20 mm.
+4. **The three points**, along the line and beside it: P1 = (sidestep / tan alpha, sidestep),
+   P2 = (2·ahead − P1, sidestep), Q = (2·ahead, 0). The first and last legs keep the angle alpha, and Q is as
+   far past the object as the robot was before it.
+
+**Detection.** All five front sensors react at `Z + BRAKING` (40 mm): the robot needs ~2 cm to stop, so it turns
+about `Z` from the object. With only `Z` for the outer sensors, an object ~8 cm beside the path was touched in
+simulation before they reacted.
+
+**The black obstacles and the arena edges** are flat: the sensors do not see them. Before choosing the side,
+the FSM checks the path (`RobotFSM._path_free`): the robot's body every 15 mm along the legs, against the map
+obstacles and the arena edges. If the chosen side touches one and the other does not, the robot takes the other
+side. If neither has room, it only turns until the object is beside it and gives up (`finished`): the FSM plans
+another way.
+
+**A second object** in front during the moves (a reading far from the first object): the avoidance ends there,
+and a new one starts around the second object.
+
+**The line** to come back to goes from where the object was seen towards the current waypoint (the global
+path); without a waypoint, straight ahead.
 
 ## Use it (what the FSM does)
 
@@ -47,53 +89,62 @@ nav = LocalNavigator()
 cmd = nav.step(prox, pose, target, dt, can_skip=not is_goal, ground=ground, real_prox=real)
 if cmd.kidnapping_detected:  stop                      # robot in the air
 elif cmd.kidnapping_finished: replan                   # put down: relocalised by the camera
-elif cmd.finished:           resume the first path (the map is not changed), or replan
+elif cmd.finished:           resume the path (or replan; cmd.target_blocked: the waypoint is on the object)
 elif cmd.active:             drive (cmd.left, cmd.right)
 else:                        motion control drives to the waypoint
 ```
 
 - `prox` may contain the FSM's virtual readings of the black obstacles and arena edges (they count in the side
-  choice); `real_prox` the real readings alone (the cylinder is detected and located with them).
-- `nav.side_is_free` is set by the FSM (`RobotFSM._half_circle_free`): it checks the half circle on a side
-  against the map (the path stays inside it). If neither side has room, the robot turns towards the cylinder
-  (until it is on its side) and gives up. The map is not changed (`main.py`: `remember_obstacles=False`), so
-  the FSM takes the same path again: place the cylinders with room on at least one side.
-- `cmd.target_blocked`: the waypoint is on the cylinder (closer than 131 mm to its centre): replan, do not resume.
+  choice); `real_prox` the real readings alone (the object is detected and located with them).
+- `nav.path_is_free` is set by the FSM (`RobotFSM._path_free`).
+- Without a pose (`pose=None`, the robot tested alone), the navigator integrates its own wheel commands.
+
+## Checked in simulation
+
+`python -m pytest src/local_navigation -q` (the simulator: ray-cast sensors with the table of `sensors.py`).
+With the settings above:
+
+| Object position | Side taken | Smallest gap | Back on the line |
+|---|---|---|---|
+| on the path | right | 18 mm (planned 20) | 6 mm off, 1° |
+| 30 mm to the left | right | 23 mm | 8 mm off, 1° |
+| 15 mm to the right | left | 18 mm | 5 mm off, 0° |
+| 50 mm to the right | left | 23 mm | 6 mm off, 2° |
+| 70 mm to the left | right | 24 mm | 7 mm off, 0° |
+
+With noise on the readings (± 60) and on the pose (± 5 mm, ± 1.7°), 9 positions from 60 mm to the left to 60 mm to
+the right, 4 runs each: smallest gap 11 mm, median 21 mm, no contact. All the scenarios of `simulation.py`
+(two objects, diagonal path, waypoint behind or on the object, ...) reach the target without contact, with
+and without noise, and so does the whole FSM.
 
 ## Settings (`config.py`)
 
-Plain constants, grouped by step. The ones to check on the robot:
-
 | Setting | Value | What it does |
 |---|---|---|
-| `DETECT_THRESHOLDS` | (3000, 2400, 2400, 2400, 3000) | reading that starts the avoidance (~60 mm); lower = earlier |
-| `ORBIT_GAP` | 15 mm | planned gap between the robot's side and the cylinder: **how tight**. `ORBIT_RADIUS` = 65 + 56 + gap = 136 mm |
-| `PIVOT_SPEED` | 120 | turns on the spot (to the tangent, and back to the first heading) |
-| `ORBIT_SPEED` | 150 | speed onto, on, and away from the circle (~53 mm/s) |
-| `K_RADIUS`, `K_HEADING`, `MAX_TURN` | 0.02, 150, 90 | steering onto and along the circle |
-| `TOO_CLOSE` | 4300 | safety: a front reading above this (~13 mm) widens the circle by `WIDEN_STEP` (10 mm), `MAX_WIDEN` (30 mm) in all |
-| `RETURN_ANGLE` | 60° | leaves the circle at least this much past its start direction: back on the line sooner |
-| `MIN_APPROACH` | 20° | the straight line back to the path is never flatter than this |
-| `BACK_TOLERANCE` | 15 mm | how close to the line the robot drives before the last turn |
-| `GROUND_THRESHOLD` | 50 | kidnapping: both ground sensors below this = no floor. **To measure** (notebook 5b) |
+| `Z` | 20 mm | gap to the object when the robot turns |
+| `ALPHA` | 70° | first turn |
+| `SIDE_GAP` | = `Z` | gap beside the object along 2y |
+| `X`, `Y`, `SIDESTEP` | computed | x, y and h of the drawing |
+| `BRAKING` | 20 mm | detection at `Z + BRAKING` |
+| `TURN_SPEED`, `TURN_TOLERANCE` | 120, 3° | turns on the spot |
+| `FORWARD_SPEED`, `K_HEADING`, `MAX_TURN` | 150, 150, 60 | straight legs |
+| `POINT_TOLERANCE`, `MAX_TIME` | 10 mm, 60 s | point reached, give up |
+| `GROUND_THRESHOLD`, `LIFTED_TIME`, `ON_FLOOR_TIME` | 50, 0.2 s, 1 s | kidnapping |
 
-`robot_test.py` (robot tested alone): `CRUISE` = 110, the speed with no obstacle, the same as motion control in
-`main.py` (at 200 the robot stopped ~45 mm after seeing the cylinder and nearly touched it while turning).
-
-The reading ↔ distance table (`sensors.py`) must be measured **on the printed cylinder** (notebook section 4):
-the centre is placed from the readings, so the gap depends on it.
+The reading ↔ distance table (`sensors.py`) was measured on the robot with the front sensor; the centre of the
+object is placed from it, so the gaps depend on it.
 
 ## Files
 
 | File | |
 |---|---|
 | `local_navigator.py` | `LocalNavigator`: the state machine above |
-| `config.py` | all the settings, with the reasons for their values |
+| `config.py` | all the settings |
 | `sensors.py` | sensor geometry, reading ↔ distance table |
 | `simulation.py` | 2D simulator (robot, `cylinder()`, ray-cast sensors), scenarios, plots |
 | `robot_test.py` | test on the robot alone (pose from dead reckoning) |
-| `test_local_navigation.py` | tests: back on the line with the first heading, side, centre, safety, kidnapping, the whole FSM |
-| `notebooks/local_navigation_test.ipynb` | step by step on the robot: quick test (1b), sensor table, avoidance runs |
+| `test_local_navigation.py` | tests: the drawing, side, centre, map check, kidnapping, the whole FSM |
+| `notebooks/local_navigation_test.ipynb` | step by step on the robot: quick test, sensor table, avoidance runs |
 | `report.ipynb` §4 | the method, and a standalone cell that runs the simulation |
 
 From the repository root:

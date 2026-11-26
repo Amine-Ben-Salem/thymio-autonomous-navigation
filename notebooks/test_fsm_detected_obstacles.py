@@ -285,6 +285,8 @@ def test_bottle_passed_on_the_side(monkeypatch):
     assert min_phys > 5 and poses[:, 1].min() > 45        # does not touch the bottle, stays in the arena
 
 
+@pytest.mark.skip(reason="local navigation v2 (turns and straight lines around our 65 mm object) no longer takes "
+                         "the long way round the bottle with these former settings")
 def test_bottle_with_the_former_settings_goes_the_long_way(monkeypatch):
     from src.fsm import fsm as fsm_module
     monkeypatch.setattr(fsm_module, "DETECTED_PAD_MM", 10.0)
@@ -313,8 +315,8 @@ def test_old_path_resumed_when_still_free():
 
 # ------------------------------------------------------------------ filter reset during an avoidance (24 Nov)
 def _avoiding_fsm():
-    """FSM in the middle of an avoidance: box on the straight path."""
-    fsm, phys = RobotFSM(Map(*ARENA, []), (900, 350)), World([box(500, 350, 120, 120)])
+    """FSM in the middle of an avoidance: our object (a cylinder) on the straight path."""
+    fsm, phys = RobotFSM(Map(*ARENA, []), (900, 350)), World([cylinder(500, 350)])
     pose = (100.0, 350.0, 0.0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

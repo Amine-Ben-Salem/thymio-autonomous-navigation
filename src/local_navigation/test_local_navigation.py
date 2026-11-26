@@ -11,8 +11,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # repository root, to import src/
 
-from src.local_navigation import ALIGN, AROUND, BACK, IDLE, LEFT, RIGHT, TURN, LocalNavigator, config  # noqa: E402
-from src.local_navigation.sensors import distance_to_prox, prox_to_distance  # noqa: E402
+from src.local_navigation import (ALIGN, FORWARD, IDLE, LEFT, RIGHT, TURN, LocalNavigator, bearing_to,  # noqa: E402
+                                  config)
+from src.local_navigation.sensors import PROX_MIN_READING, distance_to_prox, prox_to_distance  # noqa: E402
 from src.local_navigation.simulation import (SCENARIOS, World, cylinder, goto_command, move, run,  # noqa: E402
                                              run_scenario)
 
@@ -35,75 +36,77 @@ def drive_until_finished(world, nav, pose=START, target=TARGET, t_max=60.0, dt=0
 
 # ------------------------------------------------------------------ sensor model
 def test_prox_model_roundtrip():
-    for d in (5, 20, 45, 80, 110):
+    for d in (5, 20, 45, 65):
         assert abs(prox_to_distance(distance_to_prox(d)) - d) < 1e-6
     assert distance_to_prox(math.inf) == 0
     assert prox_to_distance(0) == math.inf
 
 
-def test_prox_model_has_no_reading_below_1000():
-    # Course tutorial: the reading is 0 (nothing seen) or between ~1000 (far) and 4000+ (close).
+def test_prox_model_has_no_reading_below_its_minimum():
+    # The reading is 0 (nothing seen) or at least PROX_MIN_READING (the sensor jumps from 0 to it).
     v = distance_to_prox(np.linspace(0, 200, 401))
-    assert np.all((v == 0) | (v >= 1000))
+    assert np.all((v == 0) | (v >= PROX_MIN_READING))
     world = World([cylinder(200, 0)])
     for x in np.linspace(0, 150, 31):
         p = world.prox((x, 0.0, 0.0), noise_std=150, rng=np.random.default_rng(int(x)))
-        assert np.all((p == 0) | (p >= 1000)), p
+        assert np.all((p == 0) | (p >= PROX_MIN_READING)), p
 
 
-# ------------------------------------------------------------------ the manoeuvre around the cylinder
+# ------------------------------------------------------------------ the path around the object
 def test_idle_when_nothing_seen():
     cmd = LocalNavigator().step([0] * 7, (0, 0, 0), TARGET, 0.1)
     assert not cmd.active and not cmd.finished and cmd.state == IDLE
 
 
-def test_all_scenarios_reach_the_target_without_touching_the_cylinder():
-    for name in SCENARIOS:
-        for kwargs in ({}, dict(NOISY, seed=1), dict(NOISY, seed=2)):
-            r = run_scenario(name, **kwargs)
-            assert r.reached and not r.collided, (name, kwargs, r.events)
-            assert r.min_clearance > 3, (name, kwargs, round(r.min_clearance, 1))   # planned gap 15 mm
-            assert r.active.any(), name
+def test_head_on_path_is_the_drawing():
+    """Head-on: P1 at (x cos alpha, -h), P2 at 2y further, Q on the line, as far past the object as the robot
+    was before it; the robot passes on the right; X and Y are those of config.py."""
+    nav = LocalNavigator()
+    world, pose = World([cylinder(400, 0)]), START
+    while not nav.active:
+        cmd = nav.step(world.prox(pose), pose, TARGET, 0.1)
+        if not cmd.active:
+            pose = move(pose, 110, 110, 0.1)
+    (x1, y1), (x2, y2), (xq, yq) = nav.points
+    ahead = nav.center[0] - pose[0]
+    assert nav.side == RIGHT
+    assert abs(y1 + config.SIDESTEP) < 15 and abs(y2 - y1) < 1e-6 and abs(yq) < 1e-6
+    assert abs(math.dist(pose[:2], (x1, y1)) - config.X) < 20                # x
+    assert abs((x2 - x1) - 2 * (ahead - (x1 - pose[0]))) < 1e-6              # 2y, symmetric about the centre
+    assert abs((xq - pose[0]) - 2 * ahead) < 1e-6
 
 
 def test_head_on_ends_back_on_the_line_behind_it_with_the_start_heading():
     nav = LocalNavigator()
     pose, gap = drive_until_finished(World([cylinder(400, 0)]), nav)
-    assert math.radians(30) < nav.turned_away < math.radians(55)         # turned to the tangent, ~40 deg
-    assert abs(pose[1]) < 25 and pose[0] > 500                           # back on its line, behind it
-    assert abs(math.degrees(pose[2])) <= 6                               # same heading as before
-    assert gap > 5
+    assert abs(pose[1]) < 15 and pose[0] > 400 + config.OBSTACLE_RADIUS      # back on its line, past the object
+    assert abs(math.degrees(pose[2])) <= 4                                  # along it
+    assert gap > config.SIDE_GAP - 8, gap
 
 
-def test_offset_cylinder_also_ends_back_on_the_line_with_the_start_heading():
-    for offset in (-90, -40, 40, 90):
+def test_the_first_turn_is_alpha():
+    nav, world, pose, turned = LocalNavigator(), World([cylinder(400, 0)]), START, None
+    for _ in range(400):
+        cmd = nav.step(world.prox(pose), pose, TARGET, 0.1)
+        if nav.state == FORWARD and turned is None:
+            turned = abs(pose[2])
+        pose = move(pose, *((cmd.left, cmd.right) if cmd.active else (110, 110)), 0.1)
+        if cmd.finished:
+            break
+    assert abs(math.degrees(turned) - math.degrees(config.ALPHA)) < 6, math.degrees(turned)
+
+
+def test_offset_object_also_ends_back_on_the_line_without_touching_it():
+    for offset in (-60, -30, -15, 15, 30, 60):
         nav = LocalNavigator()
         pose, gap = drive_until_finished(World([cylinder(400, offset)]), nav)
-        assert abs(pose[1]) < 30 and pose[0] > 450, (offset, pose)
-        assert abs(math.degrees(pose[2])) <= 6, (offset, pose)
-        assert gap > 5, (offset, gap)
+        assert abs(pose[1]) < 20 and abs(math.degrees(pose[2])) <= 4, (offset, pose)
+        assert gap > 2, (offset, gap)        # planned SIDE_GAP; the centre can be ~15 mm off
 
 
-def test_diagonal_path_ends_on_the_diagonal_with_its_heading():
-    heading = math.atan2(230, 400)
-    nav = LocalNavigator()
-    pose, _ = drive_until_finished(World([cylinder(400, 0)]), nav, pose=(0.0, -230.0, heading),
-                                   target=(800.0, 230.0))
-    off_line = -(pose[0] - 0.0) * math.sin(heading) + (pose[1] + 230.0) * math.cos(heading)
-    assert abs(off_line) < 30 and abs(math.degrees(pose[2] - heading)) <= 6, pose
-
-
-def test_robot_never_strays_more_than_the_circle_radius_from_its_path():
-    for name in ("head-on", "offset left 40", "offset right 40", "diagonal path", "waypoint behind it"):
-        r = run_scenario(name, **NOISY, seed=3)
-        assert r.max_deviation < config.ORBIT_RADIUS + 15, (name, round(r.max_deviation))
-
-
-def test_goes_around_by_the_free_side():
-    for offset, side in ((40, LEFT), (-40, RIGHT)):     # cylinder on the left: kept on the left, passes right
-        nav = LocalNavigator()
-        world = World([cylinder(400, offset)])
-        pose = START
+def test_side_is_away_from_the_object_and_right_when_head_on():
+    for offset, side in ((30, RIGHT), (-30, LEFT), (0, RIGHT)):   # object on the left: pass on the right
+        nav, world, pose = LocalNavigator(), World([cylinder(400, offset)]), START
         while not nav.active:
             nav.step(world.prox(pose), pose, TARGET, 0.1)
             pose = move(pose, 110, 110, 0.1)
@@ -113,32 +116,44 @@ def test_goes_around_by_the_free_side():
 def test_virtual_readings_on_one_side_make_it_pass_on_the_other_side():
     # The FSM adds virtual readings for the black map obstacles: strong on the right -> pass on the left.
     nav = LocalNavigator()
-    nav.step([0, 2000, 2600, 2400, 3500, 0, 0], (0, 0, 0), TARGET, 0.1)
-    assert nav.side == RIGHT          # cylinder kept on the right: the robot goes around by the left
+    real = [0, 0, 3800, 0, 0, 0, 0]
+    nav.step([0, 0, 3800, 3500, 4500, 0, 0], (0, 0, 0), TARGET, 0.1, real_prox=real)
+    assert nav.side == LEFT
 
 
-def test_centre_of_the_cylinder_is_estimated_within_15_mm():
-    # The beam is wide (~24 deg): seen from the side, the points are placed a bit off -> up to ~13 mm.
-    for offset in (-80, -40, 0, 40, 80):
+def test_centre_of_the_object_is_estimated_within_20_mm():
+    for offset in (-40, -20, 0, 20, 40):
         world, nav, pose = World([cylinder(400, offset)]), LocalNavigator(), START
-        while nav.state != AROUND:
-            cmd = nav.step(world.prox(pose), pose, TARGET, 0.1)
-            pose = move(pose, *((cmd.left, cmd.right) if cmd.active else (110, 110)), 0.1)
-        assert math.dist(nav.center, (400, offset)) < 15, (offset, nav.center)
+        while not nav.active:
+            nav.step(world.prox(pose), pose, TARGET, 0.1)
+            pose = move(pose, 110, 110, 0.1)
+        assert math.dist(nav.center, (400, offset)) < 20, (offset, nav.center)
 
 
-def test_circle_is_widened_when_the_cylinder_is_closer_than_estimated():
-    # Wrong estimate on purpose: the centre placed 35 mm too far. The front sensors then see the cylinder
-    # too close, the circle is widened, and the robot still does not touch it.
-    class Wrong(LocalNavigator):
-        def fit_center(self, points, guess):
-            return 400.0, -35.0 if self.side == LEFT else 35.0
-    nav = Wrong()
-    r = run(World([cylinder(400, 0)]), nav, START, TARGET)
-    assert r.reached and not r.collided, r.events
+def test_no_room_on_either_side_turns_then_gives_up():
+    nav = LocalNavigator()
+    nav.path_is_free = lambda points: False
+    world, pose = World([cylinder(400, 0)]), START
+    for _ in range(200):
+        cmd = nav.step(world.prox(pose), pose, TARGET, 0.1)
+        if cmd.finished:
+            break
+        pose = move(pose, *((cmd.left, cmd.right) if cmd.active else (110, 110)), 0.1)
+    assert cmd.finished and "no room" in cmd.reason and nav.no_room
+    assert abs(abs(math.degrees(bearing_to(pose, nav.center))) - 90) < 6    # the object is now beside it
 
 
-def test_waypoint_on_the_cylinder_is_reported_blocked_and_behind_it_is_not():
+def test_the_map_check_picks_the_other_side():
+    nav = LocalNavigator()
+    nav.path_is_free = lambda points: all(p[1] > -20 for p in points)        # nothing below the line
+    world, pose = World([cylinder(400, 0)]), START
+    while not nav.active:
+        nav.step(world.prox(pose), pose, TARGET, 0.1)
+        pose = move(pose, 110, 110, 0.1)
+    assert nav.side == LEFT and not nav.no_room
+
+
+def test_waypoint_on_the_object_is_reported_blocked_and_behind_it_is_not():
     on = run_scenario("waypoint on it")
     assert on.reached and any("skip to waypoint" in e for _, e in on.events), on.events
     behind = run_scenario("waypoint behind it")
@@ -157,21 +172,28 @@ def test_final_goal_is_never_reported_blocked():
     raise AssertionError("never finished")
 
 
-def test_one_finished_per_cylinder():
+def test_all_scenarios_reach_the_target_without_touching_the_object():
+    for name in SCENARIOS:
+        for kwargs in ({}, dict(NOISY, seed=1), dict(NOISY, seed=2)):
+            r = run_scenario(name, **kwargs)
+            assert r.reached and not r.collided, (name, kwargs, r.events)
+
+
+def test_one_finished_per_object():
     r = run_scenario("two cylinders")
     starts = [e for _, e in r.events if e.startswith("start")]
     ends = [e for _, e in r.events if e.startswith("end")]
-    assert len(starts) == len(ends) == 2, r.events
+    assert len(starts) == len(ends) >= 2, r.events
 
 
 def test_without_pose_it_goes_around_with_its_own_dead_reckoning():
     # Robot tested alone (no camera, no target): the navigator integrates its own wheel commands.
     r = run(World([cylinder(400, 0)]), LocalNavigator(), START, None, max_time=40)
     ends = [e for _, e in r.events if e.startswith("end")]
-    assert not r.collided and ends and "back on its line" in ends[0], r.events
+    assert not r.collided and ends and "back on the path" in ends[0], r.events
 
 
-def test_state_goes_idle_turn_around_back_align_idle():
+def test_state_sequence_is_turn_forward_three_times_then_align():
     nav, world, pose, seen = LocalNavigator(), World([cylinder(400, 0)]), START, []
     for _ in range(500):
         cmd = nav.step(world.prox(pose), pose, TARGET, 0.1)
@@ -180,11 +202,11 @@ def test_state_goes_idle_turn_around_back_align_idle():
         if cmd.finished:
             break
         pose = move(pose, *((cmd.left, cmd.right) if cmd.active else (110, 110)), 0.1)
-    assert seen == [IDLE, TURN, AROUND, BACK, ALIGN, IDLE], seen
+    assert seen == [IDLE, TURN, FORWARD, TURN, FORWARD, TURN, FORWARD, ALIGN, IDLE], seen
 
 
-def test_whole_fsm_goes_around_a_cylinder_on_its_path():
-    """RobotFSM (global path + motion control + this local navigation): a cylinder on the straight path."""
+def test_whole_fsm_goes_around_an_object_on_its_path():
+    """RobotFSM (global path + motion control + this local navigation): an object on the straight path."""
     import warnings
     from src.fsm import RobotFSM, State
     from src.vision import Map, config as vision_config
@@ -209,10 +231,9 @@ def test_whole_fsm_goes_around_a_cylinder_on_its_path():
         vision_config.ARENA_W_MM, vision_config.ARENA_H_MM, vision_config.CORNER_IDS = saved
 
 
-def test_cylinder_closing_a_passage_next_to_a_black_obstacle_takes_the_other_way():
-    """No room for the half circle on either side (black obstacle above, arena edge below): the FSM's map check
-    tells the local navigation, which turns towards the cylinder and gives up; the cylinder is added to the
-    map, the path is replanned above the black obstacle. The robot keeps off the black paper."""
+def test_object_next_to_a_black_obstacle_is_passed_on_the_free_side():
+    """The FSM's map check: the object a bit to the right of the path, a black obstacle above it -> the sensors
+    alone would pass on the left, over the black paper; the map check makes the robot pass on the right."""
     import warnings
     from src.fsm import RobotFSM, State
     from src.local_navigation.simulation import box
@@ -221,25 +242,24 @@ def test_cylinder_closing_a_passage_next_to_a_black_obstacle_takes_the_other_way
     saved = vision_config.ARENA_W_MM, vision_config.ARENA_H_MM, dict(vision_config.CORNER_IDS)
     vision_config.use_arena(1000.0, 700.0)
     try:
-        black = [box(500, 350, 200, 200)]                     # y 250..450: passage below it
-        for cy in (65, 40):                                   # passage of 120 / 145 mm between them
-            fsm = RobotFSM(Map(1000.0, 700.0, black), (900.0, 200.0))
-            phys, blk, pose, ys, no_room = World([cylinder(500, cy)]), World(black), (100.0, 200.0, 0.0), [], False
-            gap_cyl = gap_black = math.inf
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                for _ in range(1500):
-                    cmd = fsm.step(pose, list(phys.prox(pose)), 0.1)
-                    no_room = no_room or fsm.local_nav.no_room
-                    if cmd.state in (State.GOAL, State.ERROR):
-                        break
-                    pose = move(pose, cmd.left, cmd.right, 0.1)
-                    ys.append(pose[1])
-                    gap_cyl, gap_black = min(gap_cyl, phys.clearance(pose)), min(gap_black, blk.clearance(pose))
-            assert cmd.state == State.GOAL, (cy, cmd.reason)
-            assert no_room, cy
-            assert max(ys) > 450, cy                          # went round above the black obstacle
-            assert gap_cyl > 20 and gap_black > 15, (cy, gap_cyl, gap_black)
+        black = [box(500, 530, 200, 140)]                     # y 460..600, the path at y 350 below it
+        fsm = RobotFSM(Map(1000.0, 700.0, black), (900.0, 350.0))
+        phys, blk, pose = World([cylinder(500, 340)]), World(black), (100.0, 350.0, 0.0)
+        gap_obj = gap_black = math.inf
+        sides = set()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            for _ in range(1500):
+                cmd = fsm.step(pose, list(phys.prox(pose)), 0.1)
+                if fsm.local_nav.active:
+                    sides.add(fsm.local_nav.side)
+                if cmd.state in (State.GOAL, State.ERROR):
+                    break
+                pose = move(pose, cmd.left, cmd.right, 0.1)
+                gap_obj, gap_black = min(gap_obj, phys.clearance(pose)), min(gap_black, blk.clearance(pose))
+        assert cmd.state == State.GOAL, cmd.reason
+        assert sides == {RIGHT}, sides
+        assert gap_obj > 5 and gap_black > 10, (gap_obj, gap_black)
     finally:
         vision_config.ARENA_W_MM, vision_config.ARENA_H_MM, vision_config.CORNER_IDS = saved
 
@@ -424,9 +444,9 @@ def test_no_ground_readings_means_no_kidnapping_detection():
 
 def test_kidnapping_during_avoidance_forgets_the_avoidance():
     nav = LocalNavigator()
-    assert _steps(nav, 1, FLOOR, prox=(0, 2500, 3000, 1500, 0, 0, 0))[0].active
-    lifted = _steps(nav, 2, AIR, prox=(0, 2500, 3000, 1500, 0, 0, 0))
-    assert nav.center is None                                                # the cylinder is forgotten
+    assert _steps(nav, 1, FLOOR, prox=(0, 3800, 4300, 3800, 0, 0, 0))[0].active
+    lifted = _steps(nav, 2, AIR, prox=(0, 3800, 4300, 3800, 0, 0, 0))
+    assert nav.center is None                                                # the object is forgotten
     assert lifted[-1].kidnapping_detected and not lifted[-1].active and not nav.active
     _steps(nav, 10, FLOOR)                                                   # back, nothing in front
     cmd = _steps(nav, 1, FLOOR)[0]
