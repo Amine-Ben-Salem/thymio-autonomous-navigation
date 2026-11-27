@@ -62,7 +62,7 @@ SCENARIOS = {
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_without_map_sensors_the_robot_drives_over_the_black_obstacle(name):
     state, min_black, _ = drive(**SCENARIOS[name], map_sensors=False)
-    assert state == State.GOAL and min_black < -50          # the problem seen on the real robot
+    assert state == State.GOAL and min_black < -30          # the problem seen on the real robot (48 mm over it)
 
 
 @pytest.mark.parametrize("name", SCENARIOS)

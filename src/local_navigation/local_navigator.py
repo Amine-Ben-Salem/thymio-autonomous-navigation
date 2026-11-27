@@ -140,7 +140,7 @@ class LocalNavigator:
             self.time += dt
             if self.time > config.MAX_TIME:
                 return self.finish(target, can_skip, "too long")
-            if self.another_object(real, pose):
+            if config.CHECK_OTHER_OBJECTS and self.another_object(real, pose):
                 return self.finish(target, can_skip, "another object in front")
 
         if self.state == TURN:                           # turn on the spot until facing the next point

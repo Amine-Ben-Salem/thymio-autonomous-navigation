@@ -21,9 +21,9 @@ SPEED_FACTOR = 0.35         # mm/s per Thymio speed unit  } only used when step(
 WHEELBASE = 94.6            # mm between the wheels       } alone, its own dead reckoning)
 
 # --- The path (change Z, ALPHA, SIDE_GAP: X and Y follow) -------------------------------------------------
-Z = 20.0                    # z: gap between the front of the robot and the object when it starts turning
+Z = 30.0                    # z: gap between the front of the robot and the object when it starts turning
 ALPHA = math.radians(70)    # alpha: first turn, away from the object
-SIDE_GAP = Z                # gap between the robot's side and the object while it drives past it (2y)
+SIDE_GAP = 10.0             # gap between the robot's side and the object while it drives past it (2y)
 SIDESTEP = OBSTACLE_RADIUS + SIDE_GAP + ROBOT_HALF_WIDTH        # h = 108.5 mm
 X = SIDESTEP / math.sin(ALPHA)                                    # x = 115.5 mm (head-on)
 Y = ROBOT_FRONT + Z + OBSTACLE_RADIUS - X * math.cos(ALPHA)      # y = 93.0 mm (head-on)
@@ -45,6 +45,11 @@ K_HEADING = 150.0           # small steering towards the point while going strai
 MAX_TURN = 60
 POINT_TOLERANCE = 10.0      # mm: point reached
 MAX_TIME = 60.0             # s, give up and let the FSM replan
+# While going around, end the avoidance when a sensor sees something far from the object's centre (another
+# object in front). Off: our obstacles are all the same cylinder, placed with room around them, and on the
+# robot (27 Nov) the first estimate of the centre was ~4 cm off: the same cylinder was taken for another
+# object during the first turn, the avoidance stopped and started again from a turned pose.
+CHECK_OTHER_OBJECTS = False
 # A waypoint closer than this to the centre of the object cannot be reached (the wheel axle cannot get there):
 # when the avoidance ends, it is reported as target_blocked (the FSM then replans instead of resuming the path).
 BLOCKED_TARGET_DIST = OBSTACLE_RADIUS + ROBOT_HALF_WIDTH + 10.0  # 98.5 mm
