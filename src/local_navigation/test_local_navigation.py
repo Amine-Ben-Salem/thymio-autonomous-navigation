@@ -59,8 +59,8 @@ def test_idle_when_nothing_seen():
 
 
 def test_head_on_path_is_the_drawing():
-    """Head-on: P1 at (x cos alpha, -h), P2 at 2y further, Q on the line, as far past the object as the robot
-    was before it; the robot passes on the right; X and Y are those of config.py."""
+    """Head-on: P1 at (x cos alpha, -h), P2 at y = config.Y past the centre of the object, Q on the line (the
+    first diagonal mirrored); the robot passes on the right; X and Y are those of config.py."""
     nav = LocalNavigator()
     world, pose = World([cylinder(400, 0)]), START
     while not nav.active:
@@ -72,8 +72,8 @@ def test_head_on_path_is_the_drawing():
     assert nav.side == RIGHT
     assert abs(y1 + config.SIDESTEP) < 15 and abs(y2 - y1) < 1e-6 and abs(yq) < 1e-6
     assert abs(math.dist(pose[:2], (x1, y1)) - config.X) < 20                # x
-    assert abs((x2 - x1) - 2 * (ahead - (x1 - pose[0]))) < 1e-6              # 2y, symmetric about the centre
-    assert abs((xq - pose[0]) - 2 * ahead) < 1e-6
+    assert abs((x2 - pose[0]) - (ahead + config.Y)) < 1e-6                   # y past the centre
+    assert abs((xq - x2) - (x1 - pose[0])) < 1e-6                             # back: the first diagonal mirrored
 
 
 def test_head_on_ends_back_on_the_line_behind_it_with_the_start_heading():

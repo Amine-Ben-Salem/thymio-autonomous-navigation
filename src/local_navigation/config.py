@@ -26,7 +26,13 @@ ALPHA = math.radians(70)    # alpha: first turn, away from the object
 SIDE_GAP = 10.0             # gap between the robot's side and the object while it drives past it (2y)
 SIDESTEP = OBSTACLE_RADIUS + SIDE_GAP + ROBOT_HALF_WIDTH        # h = 108.5 mm
 X = SIDESTEP / math.sin(ALPHA)                                    # x = 115.5 mm (head-on)
-Y = ROBOT_FRONT + Z + OBSTACLE_RADIUS - X * math.cos(ALPHA)      # y = 93.0 mm (head-on)
+# y: distance driven along the object PAST its centre (P2 is y beyond the centre, as in the drawing). Head-on
+# with Y_FACTOR = 1, the path is symmetric about the object (y before the centre = y after it). Smaller: the
+# robot turns back towards the path sooner. Simulation (Z 30, SIDE_GAP 10, object up to 3 cm off the path):
+# 0.7 leaves ~9 mm to the object, 0.6 ~4 mm, 0.5 touches it while turning back; the simulator's body has no
+# rear corners, so keep a margin on the robot.
+Y_FACTOR = 0.7
+Y = (ROBOT_FRONT + Z + OBSTACLE_RADIUS - X * math.cos(ALPHA)) * Y_FACTOR    # 74.6 mm (106.6 x 0.7)
 # When the object is not straight ahead, the robot computes its own x and y from where the object is
 # (local_navigator.py, plan()): same shape, a smaller or larger sidestep.
 
@@ -38,9 +44,9 @@ BRAKING = 20.0
 DETECT_DISTANCES = (Z + BRAKING,) * 5   # mm, sensors 0 (left) .. 4 (right)
 
 # --- Moves -------------------------------------------------------------------------------------------------
-TURN_SPEED = 120            # turn on the spot: wheels +120 / -120
+TURN_SPEED = 80            # turn on the spot: wheels +120 / -120
 TURN_TOLERANCE = math.radians(3)
-FORWARD_SPEED = 150         # straight legs
+FORWARD_SPEED = 90         # straight legs
 K_HEADING = 150.0           # small steering towards the point while going straight
 MAX_TURN = 60
 POINT_TOLERANCE = 10.0      # mm: point reached

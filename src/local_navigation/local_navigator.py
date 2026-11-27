@@ -14,10 +14,10 @@ behaviour per state.
     any state --(no floor under the robot)--> KIDNAPPED --(1 s back on the floor)--> IDLE
 
 When the object is seen, plan() computes once the three corners of the path (drawing in config.py):
-P1 (after the turn by ALPHA and x mm), P2 (after 2y mm along the line), Q (back on the line, as far past the
-object as the robot was before it). Then the robot does: turn to P1, go to P1, turn to P2, go to P2, turn to Q,
-go to Q, turn along the path. Head-on, these are exactly: turn ALPHA, forward X, turn back, forward 2Y,
-turn ALPHA, forward X, turn back.
+P1 (after the turn by ALPHA and x mm), P2 (driving along the object until y = config.Y mm past its centre),
+Q (back on the line, the first diagonal mirrored). Then the robot does: turn to P1, go to P1, turn to P2, go to P2, turn to Q,
+go to Q, turn along the path. Head-on, these are exactly: turn ALPHA, forward X, turn back, forward to Y past
+the centre (2Y when Y_FACTOR = 1), turn ALPHA, forward X, turn back.
 
 Not head-on: the same shape, with the sidestep measured from where the object really is (plan()).
 No room on either side (the FSM's map check): the robot only turns until the object is on its side, and gives
@@ -241,7 +241,8 @@ class LocalNavigator:
         if side * sidestep < 20:                         # the object is already almost out of the way
             sidestep = side * 20
         along = abs(sidestep) / math.tan(config.ALPHA)   # x cos(alpha): progress on the diagonal
-        u = [along, max(along, 2 * ahead - along), 2 * ahead]   # P1, P2, Q along the line
+        past = max(along, ahead + config.Y)                     # P2: y past the centre of the object
+        u = [along, past, past + along]                         # P1, P2, Q along the line (Q: mirror of P1)
         v = [sidestep, sidestep, 0.0]                           # and beside it
         c, s = math.cos(self.heading), math.sin(self.heading)
         return [(self.origin[0] + uk * c - vk * s, self.origin[1] + uk * s + vk * c) for uk, vk in zip(u, v)]
