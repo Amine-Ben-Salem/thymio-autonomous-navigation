@@ -35,11 +35,11 @@ BODY_RADIUS = 58.0     # mm
 
 # Reading as a function of the distance from the sensor (measured, see above). The last pair only says that
 # the reading drops to 0 just beyond the last measured distance.
-TABLE_MM = np.array([0, 10, 20, 30, 50, 70], dtype=float)
-TABLE_READING = np.array([4440, 4435, 4385, 3820, 2890, 2290], dtype=float)
-PROX_MIN_READING = 1670.0   # smallest non-zero reading: below it the sensor gives 0 (see above)
+# Front sensors of Baptiste's robot (27 Nov). Before: [5070, 5050, 4920, 4245, 2965, 1670].
+PROX_TABLE_MM = np.array([0, 10, 20, 30, 50, 70, 71], dtype=float)
+PROX_TABLE_VAL = np.array([4440, 4435, 4385, 3820, 2890, 2290, 0], dtype=float)
+PROX_MIN_READING = 2290.0   # smallest non-zero reading: below it the sensor gives 0 (see above)
 MAX_RANGE_MM = float(PROX_TABLE_MM[-1])
-#TABLE_READING = np.array([5070, 5050, 4920, 4245, 2965, 1670])
 
 def distance_to_prox(d_mm):
     """Reading of a sensor whose obstacle is d_mm away (inf = nothing): 0, or PROX_MIN_READING..5070."""
