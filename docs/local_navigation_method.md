@@ -66,21 +66,14 @@ IDLE --(object seen: plan())--> TURN --(facing the point)--> FORWARD --(point re
                                                                      --(Q reached)--> ALIGN --> IDLE, finished
 ```
 
-The path, head-on (drawing: `docs/figures/local_nav_v2_drawing.jpg`):
+The path, head-on:
 
-```
-C ------------ a ------------ O ------------ a ------------ Q        (the robot's line)
-  \ alpha                                           alpha /
- x  \                                                   /  x
-      P1 ---------------------- 2y ------------------- P2
-```
+![The path, head-on](figures/local_nav_v2_path.png)
 
-C: where the robot turns, its front `Z` from the object; O: the centre of the object; a = 80 (axle to front) +
-Z + 32.5; the sidestep h = 32.5 + `SIDE_GAP` + 56 (half the robot); x = h / sin(alpha), y = a − x·cos(alpha).
-With Z = 20 mm, SIDE_GAP = Z and alpha = 70°: x = 115.5 mm, y = 93.0 mm. The moves: turn alpha, forward x, turn
-back, forward 2y, turn alpha, forward x, turn back.
+With Z = 30 mm, SIDE_GAP = 10 mm and alpha = 70°: x = 104.8 mm, y = 106.6 mm; P2 is only `Y_FACTOR` × y = 74.7 mm
+past the centre (the robot turns back towards its line sooner).
 
-1. **Detect** (`IDLE`): a front sensor sees the object closer than `Z + BRAKING` = 40 mm (the robot needs ~2 cm to
+1. **Detect** (`IDLE`): a front sensor sees the object closer than `Z + BRAKING` = 50 mm (the robot needs ~2 cm to
    stop, so it turns about Z from it). All five sensors use this distance: with only Z for the outer ones, an
    object ~8 cm beside the path was touched in simulation before they reacted.
 2. **Plan** (`plan()`): the centre of the object from the real readings (each sensor that sees it gives a surface
@@ -93,7 +86,7 @@ back, forward 2y, turn alpha, forward x, turn back.
 3. **Turn / go straight** (`TURN`, `FORWARD`): turn on the spot until facing the next point, then drive straight
    to it with the pose (camera + filter). During the first turn the sensors sweep across the object: their
    estimates are added and the three points recomputed. Going to points rather than "turn 70°, go 116 mm":
-   braking, slip and noise are corrected at each move, and head-on it is exactly the moves of the drawing.
+   braking, slip and noise are corrected at each move, and head-on it is exactly the moves of the figure.
 4. **Align** (`ALIGN`): at Q, turn on the spot along the line. `finished = True`: the FSM resumes the path it
    planned first (the robot is back on it), or replans if no waypoint of it can be reached in a straight line.
    **The map is never changed** (`main.py`: `remember_obstacles=False`). If the waypoint was on the object
