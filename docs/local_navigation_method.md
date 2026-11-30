@@ -94,11 +94,11 @@ past the centre (the robot turns back towards its line sooner).
 
 A second object in front during the moves ends the avoidance; a new one starts around it.
 
-**How tight:** the gap beside the object is `SIDE_GAP` (20 mm). In simulation (ray-cast sensors with the measured
-table): 18 mm head-on, 18–24 mm with the object up to 70 mm to the side; with noise on the readings (± 60) and the
-pose (± 5 mm, ± 1.7°), 9 positions × 4 runs: smallest 11 mm, median 21 mm, no contact.
+**How tight:** the gap beside the object is `SIDE_GAP` (10 mm). In simulation (ray-cast sensors with the measured
+table): 9 mm head-on, 9–13 mm with the object up to 70 mm to the side; with noise on the readings (± 60) and the
+pose (± 5 mm, ± 1.7°), 9 positions × 4 runs: smallest 4 mm, median 11 mm, no contact.
 
-**How far from the path:** about the sidestep (~11 cm head-on), less when the object is to the side.
+**How far from the path:** about the sidestep (~10 cm head-on), less when the object is to the side.
 
 **How it meets slide 8:** *sensor readings* (detection, centre of the object, side), *kinematics* (turns on the
 spot and straight lines, the robot's size in the sidestep), *goal direction* (the robot comes back onto the line
@@ -113,7 +113,7 @@ The black obstacles are flat: the proximity sensors do not see them. Two things 
   readings the sensors *would* give if the black obstacles and the arena edges were walls. They count in the
   side choice (the side where the sensors read less).
 - **The FSM's check of the path** (`RobotFSM._path_free`): the sensors only see ~7 cm, the path around the
-  object goes ~11 cm to the side. So before it starts, the FSM checks, with the map, the robot's body every 15 mm
+  object goes ~10 cm to the side. So before it starts, the FSM checks, with the map, the robot's body every 15 mm
   along the legs on the chosen side; if it would touch a black obstacle or leave the arena, the other side is
   taken; if neither has room, the robot turns towards the object until it is beside it, and gives up. The cylinder is not put on the map, so the FSM takes the same
   path again and meets it again (back and forth until the time limit in simulation): the cylinders must be placed

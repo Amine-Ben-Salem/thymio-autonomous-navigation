@@ -94,14 +94,14 @@ With the settings above:
 
 | Object position | Side taken | Smallest gap | Back on the line |
 |---|---|---|---|
-| on the path | right | 18 mm (planned 20) | 6 mm off, 1° |
-| 30 mm to the left | right | 23 mm | 8 mm off, 1° |
-| 15 mm to the right | left | 18 mm | 5 mm off, 0° |
-| 50 mm to the right | left | 23 mm | 6 mm off, 2° |
-| 70 mm to the left | right | 24 mm | 7 mm off, 0° |
+| on the path | right | 9 mm (planned 10) | 7 mm off, 1° |
+| 30 mm to the left | right | 13 mm | 8 mm off, 3° |
+| 15 mm to the right | left | 9 mm | 7 mm off, 2° |
+| 50 mm to the right | left | 12 mm | 6 mm off, 3° |
+| 70 mm to the left | right | 13 mm | 6 mm off, 2° |
 
 With noise on the readings (± 60) and on the pose (± 5 mm, ± 1.7°), 9 positions from 60 mm to the left to 60 mm to
-the right, 4 runs each: smallest gap 11 mm, median 21 mm, no contact. All the scenarios of `simulation.py`
+the right, 4 runs each: smallest gap 4 mm, median 11 mm, no contact. All the scenarios of `simulation.py`
 (two objects, diagonal path, waypoint behind or on the object, ...) reach the target without contact, with
 and without noise, and so does the whole FSM.
 
