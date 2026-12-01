@@ -110,11 +110,3 @@ class PoseEKF:
         I_K = np.eye(3) - K
         self.P = I_K @ self.P @ I_K.T + K @ self.R @ K.T        # Joseph form: keeps P symmetric positive
         return True
-
-    def step(self, left_raw: float, right_raw: float, dt: float,
-             camera_pose: Optional[Sequence[float]] = None):
-        """One iteration of the main loop: predict with the wheels, update with the camera if any.
-        Returns the estimated pose."""
-        self.predict(left_raw, right_raw, dt)
-        self.update(camera_pose)
-        return self.pose

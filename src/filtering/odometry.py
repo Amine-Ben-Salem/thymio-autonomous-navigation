@@ -19,7 +19,9 @@ class Calibration:
 
     speed_factor: float        # mm/s per Thymio speed unit
     wheelbase_mm: float        # distance between the wheels
-    motor_speed_var: float     # variance of the measured wheel speed while driving [Thymio units²]
+    # Variance of the measured wheel speed while driving [Thymio units²]. Measured by the calibration notebook
+    # (report, section 5) but not used by the filter: Q grows with the distance and the angle, not per sample.
+    motor_speed_var: Optional[float] = None
     deadband: float = 10.0     # |measured speed| below this is treated as 0 [Thymio units]
     robot: str = ""
     thymio_name: str = ""
@@ -31,7 +33,7 @@ class Calibration:
         return cls(
             speed_factor=data["speed_factor"],
             wheelbase_mm=data["wheelbase_mm"],
-            motor_speed_var=data["motor_speed_var"],
+            motor_speed_var=data.get("motor_speed_var"),
             deadband=data.get("odometry_deadband", 10.0),
             robot=data.get("robot", ""),
             thymio_name=data.get("thymio_name", ""),

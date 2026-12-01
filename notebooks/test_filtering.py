@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from src.filtering import Calibration, PoseEKF, PoseTracker, wrap_angle  # noqa: E402
 from src.filtering.tracker import MIN_STD  # noqa: E402
 
-CALIB = Calibration(speed_factor=0.35164, wheelbase_mm=94.61, motor_speed_var=9.0)
+CALIB = Calibration(speed_factor=0.35164, wheelbase_mm=94.61)
 CAMERA_STD = (3.0, 3.0, np.radians(2.0))
 
 
