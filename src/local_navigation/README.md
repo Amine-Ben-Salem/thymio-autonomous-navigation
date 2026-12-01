@@ -8,25 +8,14 @@ When a front sensor sees the object, the robot leaves its path with turns on the
 drives past the object, comes back onto its path behind it, and turns along the path again. Then the FSM
 follows the path again. Why this method, compared with those of the course: `docs/local_navigation_method.md`.
 
-![The path, head-on](../../docs/figures/local_nav_v2_drawing.jpg)
+![The path, head-on](../../docs/figures/local_nav_v2_path.png)
 
-## The head-on case (the drawing)
-
-```
-C ------------ a ------------ O ------------ a ------------ Q        (the robot's line)
-  \ alpha                                           alpha /
- x  \                                                   /  x
-      P1 ---------------------- 2y ------------------- P2
-```
-
-- C: where the robot turns, its front `Z` from the object; O: the centre of the object.
-- a = 80 (axle to front) + Z + 32.5 (radius).
-- The sidestep h = 32.5 (radius) + `SIDE_GAP` + 56 (half the robot).
-- x = h / sin(alpha), y = a − x·cos(alpha).
+## The head-on case (the figure)
 
 The 7 moves: turn alpha, forward x, turn back, forward 2y, turn alpha, forward x, turn back. With the settings
-of `config.py` (Z = 20 mm, SIDE_GAP = Z, alpha = 70°): x = 115.5 mm, y = 93.0 mm. Change `Z`, `ALPHA` and
-`SIDE_GAP`; `X` and `Y` are computed from them.
+of `config.py` (Z = 30 mm, SIDE_GAP = 10 mm, alpha = 70°): x = 104.8 mm, y = 106.6 mm. The part after the object
+is shortened: P2 is only `Y_FACTOR` × y = 74.7 mm past the centre. Change `Z`, `ALPHA`, `SIDE_GAP` and
+`Y_FACTOR`; `X` and `Y` are computed from them.
 
 ## How it is done: three points, then turn / go straight
 
@@ -43,7 +32,7 @@ any state --(no floor under the robot)--> KIDNAPPED --(1 s back on the floor)-->
 
 Why points and not "turn 70°, go 116 mm": the robot stops ~2 cm after it sees the object, and its turns and
 distances are never exact. Going to a point corrects that at each move, and head-on it gives exactly the
-moves of the drawing.
+moves of the figure.
 
 ## When the object is not straight ahead
 
@@ -62,10 +51,9 @@ The same shape, with a sidestep measured from where the object really is.
    `beside + side × SIDESTEP`: an object already to the left needs a smaller sidestep to the right, a larger one
    to the left. At least 20 mm.
 4. **The three points**, along the line and beside it: P1 = (sidestep / tan alpha, sidestep),
-   P2 = (2·ahead − P1, sidestep), Q = (2·ahead, 0). The first and last legs keep the angle alpha, and Q is as
-   far past the object as the robot was before it.
+   P2 = (ahead + Y, sidestep), Q = P2 + P1 along the line, on it. The first and last legs keep the angle alpha.
 
-**Detection.** All five front sensors react at `Z + BRAKING` (40 mm): the robot needs ~2 cm to stop, so it turns
+**Detection.** All five front sensors react at `Z + BRAKING` (50 mm): the robot needs ~2 cm to stop, so it turns
 about `Z` from the object. With only `Z` for the outer sensors, an object ~8 cm beside the path was touched in
 simulation before they reacted.
 
@@ -106,14 +94,14 @@ With the settings above:
 
 | Object position | Side taken | Smallest gap | Back on the line |
 |---|---|---|---|
-| on the path | right | 18 mm (planned 20) | 6 mm off, 1° |
-| 30 mm to the left | right | 23 mm | 8 mm off, 1° |
-| 15 mm to the right | left | 18 mm | 5 mm off, 0° |
-| 50 mm to the right | left | 23 mm | 6 mm off, 2° |
-| 70 mm to the left | right | 24 mm | 7 mm off, 0° |
+| on the path | right | 9 mm (planned 10) | 7 mm off, 1° |
+| 30 mm to the left | right | 13 mm | 8 mm off, 3° |
+| 15 mm to the right | left | 9 mm | 7 mm off, 2° |
+| 50 mm to the right | left | 12 mm | 6 mm off, 3° |
+| 70 mm to the left | right | 13 mm | 6 mm off, 2° |
 
 With noise on the readings (± 60) and on the pose (± 5 mm, ± 1.7°), 9 positions from 60 mm to the left to 60 mm to
-the right, 4 runs each: smallest gap 11 mm, median 21 mm, no contact. All the scenarios of `simulation.py`
+the right, 4 runs each: smallest gap 4 mm, median 11 mm, no contact. All the scenarios of `simulation.py`
 (two objects, diagonal path, waypoint behind or on the object, ...) reach the target without contact, with
 and without noise, and so does the whole FSM.
 
@@ -121,13 +109,14 @@ and without noise, and so does the whole FSM.
 
 | Setting | Value | What it does |
 |---|---|---|
-| `Z` | 20 mm | gap to the object when the robot turns |
+| `Z` | 30 mm | gap to the object when the robot turns |
 | `ALPHA` | 70° | first turn |
-| `SIDE_GAP` | = `Z` | gap beside the object along 2y |
-| `X`, `Y`, `SIDESTEP` | computed | x, y and h of the drawing |
+| `SIDE_GAP` | 10 mm | gap beside the object along 2y |
+| `Y_FACTOR` | 0.7 | P2 is `Y_FACTOR` × y past the centre (1: symmetric path) |
+| `X`, `Y`, `SIDESTEP` | computed | x, y and h of the figure |
 | `BRAKING` | 20 mm | detection at `Z + BRAKING` |
-| `TURN_SPEED`, `TURN_TOLERANCE` | 120, 3° | turns on the spot |
-| `FORWARD_SPEED`, `K_HEADING`, `MAX_TURN` | 150, 150, 60 | straight legs |
+| `TURN_SPEED`, `TURN_TOLERANCE` | 80, 3° | turns on the spot |
+| `FORWARD_SPEED`, `K_HEADING`, `MAX_TURN` | 90, 150, 60 | straight legs |
 | `POINT_TOLERANCE`, `MAX_TIME` | 10 mm, 60 s | point reached, give up |
 | `GROUND_THRESHOLD`, `LIFTED_TIME`, `ON_FLOOR_TIME` | 50, 0.2 s, 1 s | kidnapping |
 
