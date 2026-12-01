@@ -182,6 +182,13 @@ class PoseTracker:
     def P(self):
         return None if self.ekf is None else self.ekf.P.copy()
 
+    @property
+    def odometry_pose(self):
+        """Pose given by the odometry alone: the wheels integrated from the first camera pose, never corrected
+        by the camera (not even by a reset). None before the first camera pose. Its gap with `pose` shows how
+        the odometry drifts."""
+        return None if self._odo is None else self._odo.copy()
+
     def update(self, left_raw: float, right_raw: float, camera_pose: Optional[Sequence[float]],
                t: Optional[float] = None, t_camera: Optional[float] = None, targets: Optional[Sequence] = None,
                extra: Optional[Sequence] = None):

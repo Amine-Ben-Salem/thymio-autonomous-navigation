@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from src.filtering import PoseTracker, load_calibration  # noqa: E402
 from src.filtering.ekf import DEFAULT_CAMERA_STD  # noqa: E402
 from src.filtering.odometry import wrap_angle  # noqa: E402
-from src.live_view import GREEN, ORANGE, WHITE, draw_estimate, draw_pose  # noqa: E402
+from src.filter_panel import GREEN, ORANGE, WHITE, draw_estimate, draw_pose  # noqa: E402
 from src.vision import Vision, config  # noqa: E402
 from src.vision.camera import Camera  # noqa: E402
 from src.vision.draw import draw  # noqa: E402
