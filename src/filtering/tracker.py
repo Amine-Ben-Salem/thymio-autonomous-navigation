@@ -48,11 +48,11 @@ RESET_AFTER = 3          # consecutive rejected camera poses before restarting t
 MAX_DT = 0.5             # s; normal steps are 0.05-0.2 s
 # s, delay of the webcam before t_capture (exposure, compression, USB). AUKEY 1080p webcam, measured
 # 2026-11-18 with notebooks/webcam_check.py --latency: 94 ms median from the screen flash, minus ~20 ms
-# of the screen itself. To confirm on the robot.
+# of the screen itself.
 CAMERA_EXTRA_DELAY = 0.07
 MAX_CAMERA_AGE = 1.0     # s; an older (or future) t_camera is a clock problem: the pose is used as is
 # Floor of the standard deviations after a camera update (x, y [mm], theta [rad]), tuned on the live runs
-# of 2026-11-18 with notebooks/tune_filter.py. To check against the accuracy test of the camera (R).
+# of 2026-11-18 with notebooks/tune_filter.py.
 MIN_STD = (3.0, 3.0, np.radians(1.5))
 HISTORY_S = 2.0          # s of odometry kept to compensate the camera delay
 

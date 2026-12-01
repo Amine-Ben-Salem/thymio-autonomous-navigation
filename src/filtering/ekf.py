@@ -15,8 +15,8 @@ import numpy as np
 
 from .odometry import Calibration, motion_increment, move_pose, wrap_angle
 
-# Standard deviation of the camera pose. Placeholder until it is measured with the real camera
-# (spread of the pose given by vision while the robot is still).
+# Standard deviation of the camera pose (the diagonal of R). Not measured on the final arena: first
+# estimate, kept when the filter was tuned on the live runs of 2026-11-18 (notebooks/tune_filter.py).
 DEFAULT_CAMERA_STD = (5.0, 5.0, np.radians(3.0))      # mm, mm, rad
 
 # Process noise: the uncertainty of the odometry grows with the distance travelled and with the
