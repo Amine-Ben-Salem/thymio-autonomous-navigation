@@ -92,7 +92,7 @@ def test_robot_stays_in_the_arena():
     """The box touches the edge of the arena: without the virtual walls along the edges, the local navigation
     goes around it by driving off the arena."""
     _, _, poses, _ = drive(**CLOSED, arena_edges=False, remember_obstacles=False, t_max=60.0)
-    assert poses[:, 1].min() < 0
+    assert poses[:, 1].min() < 30                 # wheel axle 30 mm from the edge: half the body is off
     _, _, poses, _ = drive(**CLOSED)
     assert poses[:, 1].min() > 0 and poses[:, 0].min() > 0
 

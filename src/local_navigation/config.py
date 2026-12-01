@@ -40,7 +40,7 @@ Y = (ROBOT_FRONT + Z + OBSTACLE_RADIUS - X * math.cos(ALPHA)) * Y_FACTOR    # 74
 # The robot needs ~2 cm to stop after a reading crosses the threshold (the readings arrive late): it detects
 # the object at Z + BRAKING, and turns about Z from it. The same for the outer sensors (0 and 4, 40 deg to the
 # side): with only Z there, an object ~8 cm beside the path was touched before they reacted (simulation).
-BRAKING = 20.0
+BRAKING = 35.0
 DETECT_DISTANCES = (Z + BRAKING,) * 5   # mm, sensors 0 (left) .. 4 (right)
 
 # --- Moves -------------------------------------------------------------------------------------------------
