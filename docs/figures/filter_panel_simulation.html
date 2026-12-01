@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Simulation : fenêtre du robot avec le panneau carte et filtre de Kalman</title>
+<!-- Simulation illustrative (pas le code du projet) : un Thymio virtuel suit un chemin; son odométrie a un biais
+     de rotation de +7,5 % et 1 % de bruit sur la distance; la caméra voit le robot à 3 mm près. Le filtre reprend
+     les équations et les constantes de src/filtering/ekf.py (K_DISTANCE, K_TURN, K_DRIFT, R constant 5 mm / 3 deg,
+     plancher 3 mm / 1.5 deg, porte 16.3, réinitialisation après 3 rejets). Le robot se dirige avec la pose du filtre. -->
+<style>
+:root{--text-secondary:#5f5e5a;--border-strong:#b4b2a9;--surface-1:#f1efe8}
+body{font-family:system-ui,sans-serif;max-width:720px;margin:24px auto;padding:0 16px;color:#2c2c2a}
+button{font:inherit;font-size:14px;padding:6px 12px;border:0.5px solid var(--border-strong);border-radius:8px;background:transparent;cursor:pointer}
+button:hover{background:var(--surface-1)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 0}
+.row label{font-size:13px;color:var(--text-secondary);display:flex;align-items:center;gap:6px}
+.lg{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--text-secondary);margin-top:8px}
+.sw{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:5px}
+</style>
+</head>
+<body>
+<canvas id="cv" style="width:100%;display:block;border-radius:8px"></canvas>
+<div class="row">
+<button id="hide">Masquer la caméra</button>
+<button id="pause">Pause</button>
+<button id="reset">Recommencer</button>
+</div>
+<div class="row">
+<label><input type="checkbox" id="cOdo" checked> Trace odométrie seule</label>
+<label><input type="checkbox" id="cZoom"> Ellipse agrandie ×5</label>
+<label><input type="checkbox" id="cTrue"> Position réelle (simulation seulement)</label>
+</div>
+<div class="lg">
+<span><span class="sw" style="background:#97C459"></span>caméra</span>
+<span><span class="sw" style="background:#EF9F27"></span>filtre (pose, ellipse 2σ, trace)</span>
+<span><span class="sw" style="background:#85B7EB"></span>odométrie seule</span>
+<span><span class="sw" style="background:#B4B2A9"></span>chemin planifié</span>
+<span><span class="sw" style="background:#F0997B"></span>caméra rejetée</span>
+</div>
+<script>
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const W=680,H=340,dpr=window.devicePixelRatio||1;cv.width=W*dpr;cv.height=H*dpr;cv.style.aspectRatio=W+'/'+H;ctx.scale(dpr,dpr);
+const AW=870,AH=820,OBS=[[220,260,380,420],[600,380,760,520]],WP=[[430,170],[520,470],[760,700]],START=[110,110,0.2];
+const KD=2*Math.pow(0.02*300,2)/300,KT=3*Math.pow(5*Math.PI/180,2)/(Math.PI/2),KDR=Math.pow(Math.PI/180,2)/300;
+const R=[[25,0,0],[0,25,0],[0,0,Math.pow(3*Math.PI/180,2)]],MINV=[9,9,Math.pow(1.5*Math.PI/180,2)],GATE=16.3;
+const C={cam:'#97C459',flt:'#EF9F27',odo:'#85B7EB',path:'#B4B2A9',rej:'#F0997B',obs:'#E24B4A',grown:'#BA7517'};
+let S,hidden=false,paused=false;
+const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+const gauss=()=>{let u=0,v=0;while(!u)u=Math.random();while(!v)v=Math.random();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)};
+const mm=(A,B)=>A.map((r,i)=>B[0].map((_,j)=>r.reduce((s,_,k)=>s+A[i][k]*B[k][j],0)));
+const T=A=>A[0].map((_,j)=>A.map(r=>r[j]));
+const ad=(A,B)=>A.map((r,i)=>r.map((v,j)=>v+B[i][j]));
+function inv3(m){const[a,b,c]=m[0],[d,e,f]=m[1],[g,h,i]=m[2];const A=e*i-f*h,B=-(d*i-f*g),Cc=d*h-e*g,det=a*A+b*B+c*Cc;
+return[[A/det,-(b*i-c*h)/det,(b*f-c*e)/det],[B/det,(a*i-c*g)/det,-(a*f-c*d)/det],[Cc/det,-(a*h-b*g)/det,(a*e-b*d)/det]]}
+function init(){S={t:0,tru:[...START],odo:[...START],x:[...START],P:[[25,0,0],[0,25,0],[0,0,Math.pow(3*Math.PI/180,2)]],
+wp:0,trF:[],trO:[],trT:[],hist:[],ev:'camera',rej:0,d2:0,done:0,cam:null}}
+function step(dt){
+if(S.wp>=WP.length){S.done+=dt;if(S.done>3)init();return}
+const g=WP[S.wp],x=S.x,dx=g[0]-x[0],dy=g[1]-x[1],dist=Math.hypot(dx,dy),err=wrap(Math.atan2(dy,dx)-x[2]);
+let v=0,w=0;if(dist<12){S.wp++}else if(Math.abs(err)>0.15){w=Math.sign(err)*0.8}else{v=80;w=1.5*err}
+const t=S.tru;const d=v*dt,r=w*dt;
+t[0]+=d*Math.cos(t[2]);t[1]+=d*Math.sin(t[2]);t[2]=wrap(t[2]+r);
+const dm=d*(1+0.01*gauss()),rm=r*1.075+0.002*gauss()*(v||w?1:0);
+S.odo=[S.odo[0]+dm*Math.cos(S.odo[2]),S.odo[1]+dm*Math.sin(S.odo[2]),wrap(S.odo[2]+rm)];
+const th=x[2],c=Math.cos(th),s=Math.sin(th);
+S.x=[x[0]+dm*c,x[1]+dm*s,wrap(th+rm)];
+const F=[[1,0,-dm*s],[0,1,dm*c],[0,0,1]],G=[[c,0],[s,0],[0,1]],M=[[KD*Math.abs(dm),0],[0,KT*Math.abs(rm)+KDR*Math.abs(dm)]];
+S.P=ad(mm(mm(F,S.P),T(F)),mm(mm(G,M),T(G)));
+S.cam=hidden?null:[t[0]+3*gauss(),t[1]+3*gauss(),wrap(t[2]+0.02*gauss())];
+if(!S.cam){S.ev='no camera'}else{
+const inn=[S.cam[0]-S.x[0],S.cam[1]-S.x[1],wrap(S.cam[2]-S.x[2])],Sm=ad(S.P,R),Si=inv3(Sm);
+S.d2=inn.reduce((a,_,i)=>a+inn[i]*Si[i].reduce((b,_,j)=>b+Si[i][j]*inn[j],0),0);
+if(S.d2<=GATE){const K=mm(S.P,Si),Ki=K.map(rw=>rw.reduce((a,v,j)=>a+v*inn[j],0));
+S.x=[S.x[0]+Ki[0],S.x[1]+Ki[1],wrap(S.x[2]+Ki[2])];
+const IK=[[1,0,0],[0,1,0],[0,0,1]].map((rw,i)=>rw.map((v,j)=>v-K[i][j]));
+S.P=ad(mm(mm(IK,S.P),T(IK)),mm(mm(K,R),T(K)));S.rej=0;S.ev='camera'}
+else{S.rej++;S.ev='rejected';if(S.rej>=3){S.x=[...S.cam];S.P=R.map(r=>[...r]);S.rej=0;S.ev='reset'}}
+for(let i=0;i<3;i++)if(S.P[i][i]<MINV[i])S.P[i][i]=MINV[i]}
+S.t+=dt;S.trF.push([...S.x]);S.trO.push([...S.odo]);S.trT.push([...t]);
+S.hist.push([Math.sqrt(S.P[0][0]),Math.sqrt(S.P[1][1]),S.ev]);if(S.hist.length>300)S.hist.shift()}
+function ell(P,n){const a=P[0][0],b=P[0][1],c=P[1][1],m=(a+c)/2,q=Math.sqrt(Math.pow((a-c)/2,2)+b*b);
+return[n*Math.sqrt(Math.max(m+q,0)),n*Math.sqrt(Math.max(m-q,0)),0.5*Math.atan2(2*b,a-c)]}
+function view(ox,oy,sc){return p=>[ox+p[0]*sc,oy+(AH-p[1])*sc]}
+function arrow(f,p,col,len,sc){const a=f(p),b=f([p[0]+len*Math.cos(p[2]),p[1]+len*Math.sin(p[2])]);
+ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(a[0],a[1],3.5,0,7);ctx.fill();
+ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();const h=Math.atan2(b[1]-a[1],b[0]-a[0]);
+ctx.beginPath();ctx.moveTo(b[0],b[1]);ctx.lineTo(b[0]-6*Math.cos(h-0.5),b[1]-6*Math.sin(h-0.5));ctx.lineTo(b[0]-6*Math.cos(h+0.5),b[1]-6*Math.sin(h+0.5));ctx.fill()}
+function ellipse(f,sc,p,P,mag,col){const[e1,e2,an]=ell(P,2*mag),c=f(p);ctx.strokeStyle=col;ctx.lineWidth=1.8;
+ctx.beginPath();ctx.ellipse(c[0],c[1],Math.max(e1*sc,1),Math.max(e2*sc,1),-an,0,7);ctx.stroke()}
+function poly(f,pts,col,lw,dash){if(pts.length<2)return;ctx.strokeStyle=col;ctx.lineWidth=lw;ctx.setLineDash(dash||[]);
+ctx.beginPath();pts.forEach((p,i)=>{const q=f(p);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])});ctx.stroke();ctx.setLineDash([])}
+function scene(f,sc,grown){OBS.forEach(o=>{const a=f([o[0],o[3]]),b=f([o[2],o[1]]);
+if(grown){const g=f([o[0]-80,o[3]+80]),h=f([o[2]+80,o[1]-80]);ctx.strokeStyle=C.grown;ctx.lineWidth=1;ctx.strokeRect(g[0],g[1],h[0]-g[0],h[1]-g[1])}
+ctx.fillStyle=grown?'#2c2c2a':'rgba(226,75,74,0.35)';ctx.fillRect(a[0],a[1],b[0]-a[0],b[1]-a[1]);ctx.strokeStyle=C.obs;ctx.lineWidth=1.5;ctx.strokeRect(a[0],a[1],b[0]-a[0],b[1]-a[1])});
+poly(f,[START,...WP],C.path,1.5,[4,3])}
+function txt(s,x,y,col,sz,al){ctx.fillStyle=col;ctx.font=(sz||11)+'px sans-serif';ctx.textAlign=al||'left';ctx.fillText(s,x,y)}
+function draw(){ctx.clearRect(0,0,W,H);
+ctx.fillStyle='#282828';ctx.fillRect(0,0,400,H);ctx.fillStyle='#4a4a46';ctx.fillRect(0,28,400,250);
+const sc1=0.28,f1=view((400-AW*sc1)/2,32,sc1);const a0=f1([0,AH]);ctx.fillStyle='#e8e6df';ctx.fillRect(a0[0],a0[1],AW*sc1,AH*sc1);
+ctx.fillStyle='#2c2c2a';OBS.forEach(o=>{const a=f1([o[0],o[3]]),b=f1([o[2],o[1]]);ctx.fillRect(a[0],a[1],b[0]-a[0],b[1]-a[1])});
+poly(f1,[START,...WP],'#3B6D11',2);
+const tr=S.trT[S.trT.length-1]||START;ctx.fillStyle='#5F5E5A';const rp=f1(tr);ctx.beginPath();ctx.arc(rp[0],rp[1],7,0,7);ctx.fill();
+if(S.cam)arrow(f1,S.cam,'#639922',60,sc1);ellipse(f1,sc1,S.x,S.P,1,C.flt);arrow(f1,S.x,C.flt,60,sc1);
+txt('FSM GLOBAL   filtre: '+S.ev+'   σ '+Math.sqrt(S.P[0][0]).toFixed(0)+' / '+Math.sqrt(S.P[1][1]).toFixed(0)+' mm',8,270,'#fff',11);
+ctx.fillStyle=hidden?'#EF9F27':'#5DCAA5';ctx.fillRect(8,7,70,15);txt('Running',43,18,'#1a1a1a',11,'center');
+txt('Trial 1  -  '+S.t.toFixed(0)+' s',86,18,'#ebebeb',11);txt('camera ok | Thymio',392,18,'#c8c8c8',11,'right');
+['Build map M','Retry Space','Stop S','Quit Q'].forEach((b,i)=>{ctx.strokeStyle=i==2?'#ffaa3c':'#6e6e6e';ctx.lineWidth=1;ctx.strokeRect(8+i*96,288,88,22);txt(b,52+i*96,303,i==2?'#ebebeb':'#8a8a8a',11,'center')});
+txt('Vue caméra actuelle (inchangée)',8,330,'#8a8a8a',11);
+const X=408,PW=272;ctx.fillStyle='#1e1e1d';ctx.fillRect(X,0,PW,H);txt('Carte et filtre (nouveau)',X+10,18,'#ebebeb',12);
+const sc2=0.235,f2=view(X+(PW-AW*sc2)/2,28,sc2);const b0=f2([0,AH]);ctx.strokeStyle='#888780';ctx.lineWidth=1;ctx.strokeRect(b0[0],b0[1],AW*sc2,AH*sc2);
+scene(f2,sc2,true);
+if(cOdo.checked){poly(f2,S.trO,C.odo,1.5,[3,2]);arrow(f2,S.odo,C.odo,45,sc2)}
+if(cTrue.checked){poly(f2,S.trT,'#888780',1);arrow(f2,tr,'#B4B2A9',45,sc2)}
+poly(f2,S.trF,C.flt,1.8);ellipse(f2,sc2,S.x,S.P,cZoom.checked?5:1,C.flt);arrow(f2,S.x,C.flt,45,sc2);
+const gx=X+12,gy=232,gw=PW-24,gh=62;ctx.strokeStyle='#444441';ctx.strokeRect(gx,gy,gw,gh);
+const mx=Math.max(20,...S.hist.map(h=>Math.max(h[0],h[1])));txt('σ position (mm), 30 s',gx+4,gy+12,'#9a9a95',11);txt(mx.toFixed(0),gx+gw-4,gy+12,'#9a9a95',11,'right');
+[[0,C.flt],[1,'#FAC775']].forEach(([k,col])=>{ctx.strokeStyle=col;ctx.lineWidth=1.5;ctx.beginPath();
+S.hist.forEach((h,i)=>{const px=gx+i*gw/300,py=gy+gh-h[k]/mx*(gh-16);i?ctx.lineTo(px,py):ctx.moveTo(px,py)});ctx.stroke()});
+const evc={camera:'#5DCAA5','no camera':'#5F5E5A',rejected:C.rej,reset:'#AFA9EC'};
+S.hist.forEach((h,i)=>{ctx.fillStyle=evc[h[2]];ctx.fillRect(gx+i*gw/300,gy+gh+4,gw/300+0.6,7)});
+const dO=Math.hypot(S.odo[0]-S.x[0],S.odo[1]-S.x[1]);
+txt('σθ '+(Math.sqrt(S.P[2][2])*180/Math.PI).toFixed(1)+'°   d² '+(S.cam?S.d2.toFixed(1):'-')+' / 16.3   odo-filtre '+dO.toFixed(0)+' mm',X+12,328,'#c8c8c8',11)}
+let last=performance.now();function loop(now){if(!paused){const n=Math.min(4,Math.floor((now-last)/50));for(let i=0;i<n;i++)step(0.1);if(n)last=now}else last=now;draw();requestAnimationFrame(loop)}
+const hb=document.getElementById('hide'),pb=document.getElementById('pause');
+hb.onclick=()=>{hidden=!hidden;hb.textContent=hidden?'Rendre la caméra':'Masquer la caméra'};
+pb.onclick=()=>{paused=!paused;pb.textContent=paused?'Lecture':'Pause'};
+document.getElementById('reset').onclick=init;
+init();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
