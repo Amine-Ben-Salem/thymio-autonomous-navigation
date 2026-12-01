@@ -28,6 +28,9 @@ LED_AVOID = [32, 12, 0]
 LED_DONE = [0, 0, 32]
 LED_OFF = [0, 0, 0]
 
+LINK_TIMEOUT_S = 1.5
+SEND_TIMEOUT_S = 1.0
+FRESH_TIMEOUT_S = 3.0
 
 # Program executed directly on the Thymio.
 # Receives motor commands through events.
@@ -216,3 +219,62 @@ async def disconnect(node):
         await node.stop()
 
     await node.unlock()
+
+
+class LinkLost(Exception):
+    pass
+
+
+class ThymioLink:
+    def __init__(self, node):
+        self.node = node
+        self.count = variable_updates(node)
+        self.t_last = time.monotonic()
+
+    def new_values(self):
+        count = variable_updates(self.node)
+
+        if count is None:
+            return True
+
+        if count != self.count:
+            self.count = count
+            self.t_last = time.monotonic()
+            return True
+
+        return False
+
+    def check(self):
+        if (
+            not self.new_values()
+            and time.monotonic() - self.t_last > LINK_TIMEOUT_S
+        ):
+            raise LinkLost(
+                f"no sensor values for "
+                f"{time.monotonic() - self.t_last:.1f} s"
+            )
+
+    async def wait_fresh(self, client, period):
+        t0 = time.monotonic()
+        self.new_values()
+
+        while not self.new_values():
+            if time.monotonic() - t0 > FRESH_TIMEOUT_S:
+                raise LinkLost(
+                    f"no sensor values within {FRESH_TIMEOUT_S:.0f} s"
+                )
+
+            await client.sleep(period)
+
+
+async def send_motors(node, left, right):
+    try:
+        await asyncio.wait_for(
+            set_motors(node, left, right),
+            SEND_TIMEOUT_S
+        )
+    except asyncio.TimeoutError:
+        raise LinkLost(
+            f"motor command not acknowledged "
+            f"within {SEND_TIMEOUT_S:.0f} s"
+        ) from None

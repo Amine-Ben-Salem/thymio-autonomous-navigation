@@ -16,7 +16,6 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from src.fsm import RobotFSM, State  # noqa: E402
-from src.fsm.fsm import obstacles_from_points, sensed_points  # noqa: E402
 from src.local_navigation.simulation import World, box, cylinder, move  # noqa: E402
 from src.vision import Map, config  # noqa: E402
 from src.vision.graph import segment_enters, visibility_graph  # noqa: E402
@@ -187,7 +186,8 @@ def test_logged_run_replays_to_the_same_obstacles(tmp_path):
     sys.path.insert(0, os.path.dirname(__file__))
     import replay_fsm
     from src.filtering import Calibration, PoseTracker
-    from src.fsm import SENSOR_FIELDS, save_map
+    from src.vision import save_map
+    from main import SENSOR_FIELDS
 
     sc = CLOSED
     world_map, goal = Map(*ARENA, sc["black"]), sc["goal"]

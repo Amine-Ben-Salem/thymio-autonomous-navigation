@@ -1,23 +1,10 @@
-"""Waypoint tracking controller for a differential-drive Thymio.
+"""Proportional waypoint tracking controller for a differential-drive robot.
 
-Coordinates: x/y in mm, theta in radians (CCW-positive).
-Output: (left, right) motor targets in Thymio speed units.
-
-This is a conservative proportional heading controller, not an obstacle detector.
-LocalNavigator remains responsible for obstacle avoidance and bypasses this
-controller whenever active. The actual turning clearance must be validated on hardware.
-
-Turns:
-- Forward arcs while the target is less than `pivot_heading_deg` (60 deg) off the heading. The
-  smallest radius is half the wheelbase / max_turn_fraction: 47 / 0.75 = 63 mm (was 105 mm with
-  0.45, which made wide turns: in simulation the robot circled for minutes and drove over the black
-  obstacles when it started facing away or after a sharp waypoint).
-- In place when the target is more than 60 deg off (start, after an avoidance or a replan): moving
-  forward while turning by more than 60 deg leaves the planned path; turning in place keeps the
-  robot on it. The front corners of the Thymio sweep a ~97 mm circle around the wheel axle.
+Computes motor targets using forward arcs and in-place rotations.
+Coordinates in mm, angles in radians, outputs in Thymio speed units.
 """
 from dataclasses import dataclass
-from math import atan2, copysign, cos, hypot, isfinite, pi, radians, sin
+from math import atan2, copysign, hypot, isfinite, pi, radians
 from typing import Optional
 
 def wrap_angle(angle: float) -> float:

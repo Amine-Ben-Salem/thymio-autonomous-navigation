@@ -12,6 +12,7 @@ import warnings
 
 import numpy as np
 import pytest
+import src.robot.connection as connection
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -105,6 +106,7 @@ def session(monkeypatch, tmp_path):
     # main.py measures dt with time.monotonic(); the fake robot moves 0.1 s per step: give main.py its clock
     from types import SimpleNamespace
     monkeypatch.setattr(main, "time", SimpleNamespace(monotonic=lambda: robot.clock))
+    monkeypatch.setattr(connection, "time", main.time)
     monkeypatch.setattr(main, "Vision", lambda: camera)
     monkeypatch.setattr(main, "LiveView", view_factory)
     monkeypatch.setattr(main, "connect", connect)

@@ -21,7 +21,9 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from src.fsm import SENSOR_FIELDS, RobotFSM, load_map  # noqa: E402
+from src.fsm import RobotFSM
+from src.vision import load_map
+from main import SENSOR_FIELDS
 from src.fsm import fsm as fsm_module  # noqa: E402
 from src.vision import config  # noqa: E402
 

@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
+import json
 
 from . import config
 from .geometry import ArenaFrame, corner_marker_world, signed_area
@@ -124,3 +125,31 @@ def build_map(frame_bgr, arena: ArenaFrame, detections=None):
 
     debug = {"topview": top, "normalised": norm, "binary": binary, "otsu_threshold": otsu_t, "threshold": thresh}
     return Map(config.ARENA_W_MM, config.ARENA_H_MM, obstacles, debug)
+
+
+def save_map(path, world_map, goal):
+    data = {
+        "width_mm": float(world_map.width_mm),
+        "height_mm": float(world_map.height_mm),
+        "obstacles": [
+            np.asarray(p, dtype=float).tolist()
+            for p in world_map.obstacles
+        ],
+        "goal": [float(goal[0]), float(goal[1])]
+    }
+
+    with open(path, "w") as fp:
+        json.dump(data, fp, indent=1)
+
+
+def load_map(path):
+    with open(path) as fp:
+        data = json.load(fp)
+
+    world_map = Map(
+        data["width_mm"],
+        data["height_mm"],
+        [np.array(p, dtype=float) for p in data["obstacles"]]
+    )
+
+    return world_map, tuple(data["goal"])

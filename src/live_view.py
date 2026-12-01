@@ -126,8 +126,6 @@ class LiveView:
         self.pose, self.tracker, self.cmd = pose, tracker, cmd
         if camera_pose is not None:
             self.camera_pose = camera_pose
-        if self.fsm is not None:                 # the obstacles the FSM plans around
-            self.grown = self.fsm.grown_obstacles
         if self.panel is not None:
             self.panel.record(tracker)
 
@@ -224,9 +222,9 @@ class LiveView:
         if self.world_map is None:
             return None, None
         nav = getattr(self.fsm, "global_nav", None) if self.fsm is not None else None
-        if nav is not None:
-            if nav is not self._nav:         # new plan: graph between its start and its goal
-                self._nav, self._path = nav, nav.path
+        if nav is not None and nav.path is not None:
+            if nav.path is not self._path:
+                self._path = nav.path
                 self._segments, _, _ = visibility_graph(self.world_map, nav.path[0], nav.path[-1], grown=self.grown)
             return self._segments, self._path
         if self.fsm is not None:

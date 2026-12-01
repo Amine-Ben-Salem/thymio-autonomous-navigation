@@ -27,11 +27,12 @@ self.xxx is the memory of the navigator between two steps (like the global varia
 Units: mm, rad, s; theta counter-clockwise from +x; wheel speeds in Thymio units.
 """
 import math
+import numpy as np
 from dataclasses import dataclass
 from typing import Optional
 
 from . import config
-from .sensors import SENSOR_POSES, prox_to_distance, reading
+from .sensors import SENSOR_POSES, prox_to_distance, reading, build_virtual_world
 
 IDLE, TURN, FORWARD, ALIGN, KIDNAPPED = "idle", "turn", "forward", "align", "kidnapped"
 LEFT, RIGHT = "left", "right"   # side of the robot where the object is passed
@@ -78,6 +79,39 @@ class LocalNavigator:
         # clear of the map obstacles and of the arena edges. None: not checked.
         self.path_is_free = None
         self.reset()
+    
+    def set_map(self, world_map):
+        self.map_world = build_virtual_world(world_map)
+        self.path_is_free = self.map_world.path_is_free
+        self.last_virtual_prox = None
+
+
+    def navigate(self, proximity, pose, target, goal, dt, ground=None):
+        if ground is not None and np.all(
+            np.asarray(ground, dtype=float) < config.GROUND_THRESHOLD
+        ):
+            proximity = [0] * len(proximity)
+
+        self.last_virtual_prox = None
+        prox = proximity
+
+        if self.active or self.obstacle_in_way(proximity):
+            self.last_virtual_prox = self.map_world.prox(pose[:3])
+            prox = list(np.maximum(
+                np.asarray(proximity, dtype=float),
+                self.last_virtual_prox
+            ))
+
+        return self.step(
+            prox,
+            pose,
+            target,
+            dt,
+            can_skip=math.dist(target, goal) >= 1e-6
+                    and abs(self.turned) > math.pi,
+            ground=ground,
+            real_prox=proximity
+        )
 
     def reset(self):
         """Forget everything (after a kidnapping, a new goal, ...)."""
