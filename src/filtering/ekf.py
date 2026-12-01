@@ -13,10 +13,12 @@ from typing import Optional, Sequence
 
 import numpy as np
 
-from .odometry import Calibration, wheel_speeds_mm_s, wrap_angle
+from .odometry import Calibration, motion_increment, move_pose, wrap_angle
 
-# Standard deviation of the camera pose. Placeholder until it is measured with the real camera
-# (spread of the pose given by vision while the robot is still).
+# Standard deviation of the camera pose (the diagonal of R) when PoseEKF is used alone: first estimate,
+# kept when the filter was tuned on the live runs of 2026-11-18 (notebooks/tune_filter.py). The main loop
+# (PoseTracker) uses the accuracy measured on the final arena instead, which depends on where the robot is:
+# tracker.camera_std_at().
 DEFAULT_CAMERA_STD = (5.0, 5.0, np.radians(3.0))      # mm, mm, rad
 
 # Process noise: the uncertainty of the odometry grows with the distance travelled and with the
@@ -58,16 +60,11 @@ class PoseEKF:
 
     def predict(self, left_raw: float, right_raw: float, dt: float):
         """Prediction step with the measured wheel speeds (Thymio units) over dt seconds."""
-        left, right = wheel_speeds_mm_s(left_raw, right_raw, self.calib)
-        distance = (left + right) / 2 * dt                      # mm
-        rotation = (right - left) / self.calib.wheelbase_mm * dt  # rad
-        theta = self.x[2]
-        c, s = np.cos(theta), np.sin(theta)
+        distance, rotation = motion_increment(left_raw, right_raw, dt, self.calib)   # mm, rad
+        c, s = np.cos(self.x[2]), np.sin(self.x[2])            # heading before the motion
 
-        # Motion model (same as odometry_step)
-        self.x = np.array([self.x[0] + distance * c,
-                           self.x[1] + distance * s,
-                           wrap_angle(theta + rotation)])
+        # Motion model (the one of the odometry)
+        self.x = move_pose(self.x, distance, rotation)
 
         # Jacobian of the motion with respect to the state
         F = np.array([[1.0, 0.0, -distance * s],
@@ -85,14 +82,20 @@ class PoseEKF:
 
         self.P = F @ self.P @ F.T + Q
 
-    def innovation_distance(self, camera_pose: Sequence[float]) -> float:
+    def _camera_R(self, camera_std: Optional[Sequence[float]]):
+        """R of this camera pose: from camera_std (x [mm], y [mm], theta [rad]) if given, else the default."""
+        return self.R if camera_std is None else np.diag(np.square(camera_std)).astype(float)
+
+    def innovation_distance(self, camera_pose: Sequence[float],
+                            camera_std: Optional[Sequence[float]] = None) -> float:
         """Squared Mahalanobis distance between the camera pose and the prediction:
         the gap measured in "numbers of sigma", using the uncertainty of both (S = P + R).
         About 3 on average for a correct measurement; above ~16 (chi-square, 3 dof, 99.9 %) it is
-        very unlikely to be consistent with the filter."""
+        very unlikely to be consistent with the filter. camera_std: accuracy of this camera pose
+        (None: the default R)."""
         innovation = np.asarray(camera_pose, dtype=float) - self.x
         innovation[2] = wrap_angle(innovation[2])
-        return float(innovation @ np.linalg.solve(self.P + self.R, innovation))
+        return float(innovation @ np.linalg.solve(self.P + self._camera_R(camera_std), innovation))
 
     def reset(self, pose: Sequence[float], std: Optional[Sequence[float]] = None):
         """Restart the filter at `pose` (e.g. the camera pose after the robot was moved by hand)."""
@@ -100,26 +103,21 @@ class PoseEKF:
         self.x[2] = wrap_angle(self.x[2])
         self.P = np.diag(np.square(std)).astype(float) if std is not None else self.R.copy()
 
-    def update(self, camera_pose: Optional[Sequence[float]]) -> bool:
+    def update(self, camera_pose: Optional[Sequence[float]],
+               camera_std: Optional[Sequence[float]] = None) -> bool:
         """Correction step with the camera pose (x, y, theta), or None when the camera does not see
-        the robot. Returns True if the pose was used."""
+        the robot. camera_std: accuracy of this camera pose (None: the default R).
+        Returns True if the pose was used."""
         if camera_pose is None:
             return False
+        R = self._camera_R(camera_std)
         z = np.asarray(camera_pose, dtype=float)
         innovation = z - self.x                                  # H = identity: the camera measures the state
         innovation[2] = wrap_angle(innovation[2])                # -179° vs +179° is a 2° difference
-        S = self.P + self.R
+        S = self.P + R
         K = self.P @ np.linalg.inv(S)
         self.x = self.x + K @ innovation
         self.x[2] = wrap_angle(self.x[2])
         I_K = np.eye(3) - K
-        self.P = I_K @ self.P @ I_K.T + K @ self.R @ K.T        # Joseph form: keeps P symmetric positive
+        self.P = I_K @ self.P @ I_K.T + K @ R @ K.T             # Joseph form: keeps P symmetric positive
         return True
-
-    def step(self, left_raw: float, right_raw: float, dt: float,
-             camera_pose: Optional[Sequence[float]] = None):
-        """One iteration of the main loop: predict with the wheels, update with the camera if any.
-        Returns the estimated pose."""
-        self.predict(left_raw, right_raw, dt)
-        self.update(camera_pose)
-        return self.pose

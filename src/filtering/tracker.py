@@ -23,6 +23,8 @@ What it adds around PoseEKF:
   (vision.t_capture, same clock: time.monotonic()), the motion measured by the odometry since that time
   is added to the camera pose before the update. `camera_extra_delay` adds the part of the delay that
   t_capture does not see (the webcam itself, before OpenCV receives the image; 70 ms measured).
+- Camera accuracy: it depends on where the robot is (measured on the final arena, see camera_std_at):
+  each camera pose is used with the standard deviation of its place.
 - Bad camera poses: a camera pose too far from the prediction compared with the uncertainty of both
   (innovation distance above `gate`) is ignored. If this happens `reset_after` times in a row, the robot
   was really moved (kidnapping, e.g. moved by hand) and the filter restarts at the camera pose.
@@ -36,11 +38,11 @@ import datetime
 import os
 import time
 from collections import deque
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 import numpy as np
 
-from .ekf import DEFAULT_CAMERA_STD, PoseEKF
+from .ekf import PoseEKF
 from .odometry import Calibration, odometry_step, wrap_angle
 
 GATE = 16.3              # chi-square, 3 degrees of freedom, 99.9 %: a correct measurement is above it 1 time in 1000
@@ -48,13 +50,32 @@ RESET_AFTER = 3          # consecutive rejected camera poses before restarting t
 MAX_DT = 0.5             # s; normal steps are 0.05-0.2 s
 # s, delay of the webcam before t_capture (exposure, compression, USB). AUKEY 1080p webcam, measured
 # 2026-11-18 with notebooks/webcam_check.py --latency: 94 ms median from the screen flash, minus ~20 ms
-# of the screen itself. To confirm on the robot.
+# of the screen itself.
 CAMERA_EXTRA_DELAY = 0.07
 MAX_CAMERA_AGE = 1.0     # s; an older (or future) t_camera is a clock problem: the pose is used as is
 # Floor of the standard deviations after a camera update (x, y [mm], theta [rad]), tuned on the live runs
-# of 2026-11-18 with notebooks/tune_filter.py. To check against the accuracy test of the camera (R).
+# of 2026-11-18 with notebooks/tune_filter.py.
 MIN_STD = (3.0, 3.0, np.radians(1.5))
 HISTORY_S = 2.0          # s of odometry kept to compensate the camera delay
+
+# Accuracy of the camera position on the final arena (2026-12-01, notebooks/vision_measurements.ipynb of
+# branch vision-tests): the goal marker put at 2 points, its centre measured with a tape from the corner
+# markers. Error of the camera (vision - tape): 4.6 mm at (22, 136) mm, near the camera; 27.2 mm at
+# (850, 700) mm, at the far end. The error is the same from one image to the next (not noise) and grows with
+# the distance to the camera, i.e. with y. The standard deviation of x and of y is interpolated linearly in
+# y between these two points and kept constant outside them (no extrapolation beyond the measurements).
+# The size of the error is used for each axis: conservative (the filter trusts the camera a bit less than
+# it could). Assumption: the error depends on y only (the far point is also near the right edge; a point
+# near the camera on the right was not measured). Heading: not measured, 3 deg as before.
+CAMERA_STD_POINTS = ((136.0, 4.6), (700.0, 27.2))      # (y [mm], std of x and y [mm])
+CAMERA_STD_THETA = np.radians(3.0)                     # rad
+
+
+def camera_std_at(y: float):
+    """Standard deviation (x [mm], y [mm], theta [rad]) of a camera pose at height y [mm] in the arena."""
+    (y0, s0), (y1, s1) = CAMERA_STD_POINTS
+    s = float(np.interp(y, [y0, y1], [s0, s1]))         # constant below y0 and above y1
+    return (s, s, CAMERA_STD_THETA)
 
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "tracker_logs")
 LOG_FIELDS = ["t", "speed_left", "speed_right", "target_left", "target_right", "camera_hidden",
@@ -83,11 +104,15 @@ def apply_motion(pose, motion):
 
 
 class PoseTracker:
-    def __init__(self, calib: Calibration, camera_std: Sequence[float] = DEFAULT_CAMERA_STD,
+    def __init__(self, calib: Calibration, camera_std: Optional[Sequence[float]] = None,
                  gate: float = GATE, reset_after: int = RESET_AFTER, max_dt: float = MAX_DT,
                  camera_extra_delay: float = CAMERA_EXTRA_DELAY, min_std: Optional[Sequence[float]] = MIN_STD,
                  log_path: Optional[str] = None, extra_fields: Sequence[str] = (), **ekf_kwargs):
         """ekf_kwargs are passed to PoseEKF (k_distance, k_turn, k_drift, initial_std).
+
+        camera_std: standard deviation (x [mm], y [mm], theta [rad]) of every camera pose, the same in the
+        whole arena (tests, notebooks/tune_filter.py). None (default, main.py): it depends on the place of
+        the pose, camera_std_at(y).
 
         log_path: CSV file where every call to update() is written (None: no log).
         extra_fields: names of extra numeric columns, given to update() as `extra` (e.g. the proximity and
@@ -99,7 +124,10 @@ class PoseTracker:
         same from one image to the next (lens distortion, arena measurements), so averaging does not
         remove it. Default: MIN_STD; None: no floor."""
         self.calib = calib
-        self.camera_std = tuple(camera_std)
+        self.camera_std = None if camera_std is None else tuple(camera_std)
+        self.camera_std_of: Callable = ((lambda pose: self.camera_std) if camera_std is not None
+                                        else (lambda pose: camera_std_at(pose[1])))
+        self.last_camera_std = None      # standard deviation used for the last camera pose
         self.min_var = None if min_std is None else np.square(np.asarray(min_std, dtype=float))
         self.gate, self.reset_after, self.max_dt = gate, reset_after, max_dt
         self.camera_extra_delay = camera_extra_delay
@@ -184,8 +212,9 @@ class PoseTracker:
             if camera_pose is None:
                 self.last_event = "waiting"
                 return None
-            kwargs = {"initial_std": self.camera_std, **self.ekf_kwargs}
-            self.ekf = PoseEKF(self.calib, camera_pose, camera_std=self.camera_std, **kwargs)
+            std = self.last_camera_std = self.camera_std_of(camera_pose)
+            kwargs = {"initial_std": std, **self.ekf_kwargs}
+            self.ekf = PoseEKF(self.calib, camera_pose, camera_std=std, **kwargs)
             self._odo = self.ekf.pose
             self._remember(t)
             self.last_event = "init"
@@ -203,16 +232,17 @@ class PoseTracker:
             return self.ekf.pose
 
         z = self._compensate_delay(np.asarray(camera_pose, dtype=float), t, t_camera)
-        self.last_distance = self.ekf.innovation_distance(z)
+        std = self.last_camera_std = self.camera_std_of(z)
+        self.last_distance = self.ekf.innovation_distance(z, std)
         if self.last_distance <= self.gate:
-            self.ekf.update(z)
+            self.ekf.update(z, std)
             self.rejected_in_a_row = 0
             self.last_event = "camera"
         else:
             self.rejected_in_a_row += 1
             self.last_event = "rejected"
             if self.rejected_in_a_row >= self.reset_after:
-                self.ekf.reset(z)
+                self.ekf.reset(z, std)
                 self.rejected_in_a_row = 0
                 self.last_event = "reset"
         self._apply_floor()

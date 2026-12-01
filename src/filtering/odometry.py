@@ -19,7 +19,9 @@ class Calibration:
 
     speed_factor: float        # mm/s per Thymio speed unit
     wheelbase_mm: float        # distance between the wheels
-    motor_speed_var: float     # variance of the measured wheel speed while driving [Thymio units²]
+    # Variance of the measured wheel speed while driving [Thymio units²]. Measured by the calibration notebook
+    # (report, section 5) but not used by the filter: Q grows with the distance and the angle, not per sample.
+    motor_speed_var: Optional[float] = None
     deadband: float = 10.0     # |measured speed| below this is treated as 0 [Thymio units]
     robot: str = ""
     thymio_name: str = ""
@@ -31,7 +33,7 @@ class Calibration:
         return cls(
             speed_factor=data["speed_factor"],
             wheelbase_mm=data["wheelbase_mm"],
-            motor_speed_var=data["motor_speed_var"],
+            motor_speed_var=data.get("motor_speed_var"),
             deadband=data.get("odometry_deadband", 10.0),
             robot=data.get("robot", ""),
             thymio_name=data.get("thymio_name", ""),
@@ -75,15 +77,28 @@ def wheel_speeds_mm_s(left_raw, right_raw, calib: Calibration):
     return left, right
 
 
+def motion_increment(left_raw, right_raw, dt, calib: Calibration):
+    """Distance travelled [mm] and angle turned [rad] during dt seconds, from the measured wheel speeds
+    (Thymio units). Differential drive: the robot moves by the mean of the two wheels and turns by their
+    difference divided by the wheelbase."""
+    left, right = wheel_speeds_mm_s(left_raw, right_raw, calib)
+    distance = (left + right) / 2 * dt
+    rotation = (right - left) / calib.wheelbase_mm * dt
+    return distance, rotation
+
+
+def move_pose(pose, distance, rotation):
+    """Motion model: the pose (x, y, theta) after driving `distance` along its heading, then turning by
+    `rotation`."""
+    x, y, theta = pose
+    return np.array([x + distance * np.cos(theta),
+                     y + distance * np.sin(theta),
+                     wrap_angle(theta + rotation)])
+
+
 def odometry_step(pose, left_raw, right_raw, dt, calib: Calibration):
     """Move a pose (x, y, theta) by the measured wheel speeds during dt seconds.
 
     dt must be the measured time since the previous sample: the sampling of the Thymio is irregular.
     """
-    x, y, theta = pose
-    left, right = wheel_speeds_mm_s(left_raw, right_raw, calib)
-    distance = (left + right) / 2 * dt
-    rotation = (right - left) / calib.wheelbase_mm * dt
-    return np.array([x + distance * np.cos(theta),
-                     y + distance * np.sin(theta),
-                     wrap_angle(theta + rotation)])
+    return move_pose(pose, *motion_increment(left_raw, right_raw, dt, calib))

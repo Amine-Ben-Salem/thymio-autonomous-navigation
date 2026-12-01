@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from src.filtering import Calibration, PoseEKF, PoseTracker, wrap_angle  # noqa: E402
 from src.filtering.tracker import MIN_STD  # noqa: E402
 
-CALIB = Calibration(speed_factor=0.35164, wheelbase_mm=94.61, motor_speed_var=9.0)
+CALIB = Calibration(speed_factor=0.35164, wheelbase_mm=94.61)
 CAMERA_STD = (3.0, 3.0, np.radians(2.0))
 
 
@@ -210,3 +210,44 @@ def test_log_replays_to_the_same_poses(tmp_path):
     logged = np.c_[d["est_x"], d["est_y"], d["est_theta"]]
     assert np.allclose(est, logged, atol=1e-9, equal_nan=True)
     assert np.allclose(std, np.c_[d["std_x"], d["std_y"], d["std_theta"]], atol=1e-9, equal_nan=True)
+
+
+# ------------------------------------------------------------------ camera accuracy depending on the place
+def test_camera_std_follows_the_measured_points_and_stays_within_them():
+    from src.filtering import camera_std_at
+    assert camera_std_at(0.0)[0] == pytest.approx(4.6) and camera_std_at(136.0)[0] == pytest.approx(4.6)
+    assert camera_std_at(418.0)[0] == pytest.approx((4.6 + 27.2) / 2)          # linear in between
+    assert camera_std_at(700.0)[0] == pytest.approx(27.2) and camera_std_at(820.8)[0] == pytest.approx(27.2)
+    assert camera_std_at(400.0)[0] == camera_std_at(400.0)[1]                    # same for x and y
+    assert camera_std_at(400.0)[2] == pytest.approx(np.radians(3.0))
+
+
+def _corrected_after_one_image(y, offset_mm):
+    """Tracker started at (400, y) with the same uncertainty everywhere, then one camera pose offset_mm off
+    in x: returns (x correction [mm], event)."""
+    tracker = PoseTracker(CALIB, camera_extra_delay=0.0, min_std=None, initial_std=(10.0, 10.0, np.radians(3)))
+    tracker.update(0, 0, (400.0, y, 0.0), t=0.0)
+    pose = tracker.update(0, 0, (400.0 + offset_mm, y, 0.0), t=0.1)
+    return pose[0] - 400.0, tracker.last_event
+
+
+def test_the_camera_counts_less_at_the_far_end_than_near_it():
+    near, _ = _corrected_after_one_image(100.0, 8.0)
+    far, _ = _corrected_after_one_image(780.0, 8.0)
+    # gain sigma_P^2 / (sigma_P^2 + sigma_camera^2): 100 / (100 + 4.6^2) near, 100 / (100 + 27.2^2) far
+    assert near == pytest.approx(8.0 * 100 / (100 + 4.6 ** 2), rel=1e-6)
+    assert far == pytest.approx(8.0 * 100 / (100 + 27.2 ** 2), rel=1e-6)
+    assert near > 5 * far
+
+
+def test_a_far_camera_pose_60_mm_off_is_still_used_but_not_a_near_one():
+    """The gate uses the accuracy of the place: 60 mm is ~5 sigma near the camera, ~2 sigma at the far end."""
+    assert _corrected_after_one_image(100.0, 60.0)[1] == "rejected"
+    assert _corrected_after_one_image(780.0, 60.0)[1] == "camera"
+
+
+def test_a_given_camera_std_is_used_everywhere():
+    tracker = PoseTracker(CALIB, camera_std=CAMERA_STD, camera_extra_delay=0.0)
+    tracker.update(0, 0, (400.0, 780.0, 0.0), t=0.0)
+    tracker.update(0, 0, (401.0, 780.0, 0.0), t=0.1)
+    assert tracker.last_camera_std == CAMERA_STD
