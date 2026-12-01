@@ -16,7 +16,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from src.fsm import RobotFSM, State  # noqa: E402
-from src.local_navigation.simulation import World, box, move  # noqa: E402
+from src.local_navigation.simulation import World, box, cylinder, move  # noqa: E402
 from src.vision import Map, config  # noqa: E402
 
 ARENA = (1000.0, 700.0)
@@ -49,12 +49,12 @@ def drive(black, physical, start, goal, map_sensors, t_max=120.0, dt=0.1):
     return state, min_black, min_phys
 
 
-# A physical box on the path, right next to a black obstacle of the map: the local navigation turns to the
-# side where the black obstacle is (mirror: the other way round).
+# A physical obstacle (our printed cylinder) on the path, right next to a black obstacle of the map: the local
+# navigation turns to the side where the black obstacle is (mirror: the other way round).
 SCENARIOS = {
-    "black below": dict(black=[box(500, 170, 180, 160)], physical=[box(500, 365, 90, 90)],
+    "black below": dict(black=[box(500, 170, 180, 160)], physical=[cylinder(500, 365)],
                         start=(100, 330, 0), goal=(900, 330)),
-    "black above": dict(black=[box(500, 530, 180, 160)], physical=[box(500, 335, 90, 90)],
+    "black above": dict(black=[box(500, 530, 180, 160)], physical=[cylinder(500, 335)],
                         start=(100, 370, 0), goal=(900, 370)),
 }
 
@@ -62,14 +62,14 @@ SCENARIOS = {
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_without_map_sensors_the_robot_drives_over_the_black_obstacle(name):
     state, min_black, _ = drive(**SCENARIOS[name], map_sensors=False)
-    assert state == State.GOAL and min_black < -50          # the problem seen on the real robot
+    assert state == State.GOAL and min_black < -30          # the problem seen on the real robot (48 mm over it)
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_with_map_sensors_it_goes_around_the_other_way(name):
     state, min_black, min_phys = drive(**SCENARIOS[name], map_sensors=True)
     assert state == State.GOAL
-    assert min_black > 20 and min_phys > 10
+    assert min_black > 20 and min_phys > 5      # the circle around the cylinder is tight: planned gap 15 mm
 
 
 @pytest.mark.parametrize("y0", [330, 400])

@@ -39,7 +39,9 @@ from src.robot.connection import load_driver  # noqa: F401  (used by notebooks/l
 
 ROOT = Path(__file__).resolve().parents[2]
 DT = 0.1             # s, control period. prox.horizontal is updated at 10 Hz ("prox" event), no use going faster
-CRUISE = 120         # Thymio units when no obstacle
+CRUISE = 110         # Thymio units when no obstacle: the same as motion control in main.py (MotionConfig).
+                     # Faster (200) the robot only stops ~45 mm after seeing the cylinder (readings arrive late,
+                     # braking): it nearly touched it while turning on the spot (robot test, 25 Nov).
 GOAL_TOL = 30        # mm
 DEADBAND = 10        # measured speeds below this are 0 (Thymio units)
 

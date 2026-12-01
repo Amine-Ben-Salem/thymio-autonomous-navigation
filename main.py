@@ -14,7 +14,10 @@ Every trial is logged to data/tracker_logs/fsm_<date>_<time>.csv (+ _map.json): 
 notebooks/tune_filter.py, the FSM with notebooks/replay_fsm.py.
 """
 import asyncio
+import os
+import sys
 import time
+import traceback
 
 import numpy as np
 
@@ -109,7 +112,9 @@ async def run_trial(number, vision, client, node, view, world_map, goal, calibra
     "link lost", "stopped" or "quit"."""
     tracker = PoseTracker(calibration, log_path=new_log_path("fsm"), extra_fields=SENSOR_FIELDS)
     save_map(tracker.log_path.replace(".csv", "_map.json"), world_map, goal)
-    fsm = RobotFSM(world_map=world_map, goal=goal)
+    # remember_obstacles=False: the local navigation's cylinders are never added to the map (the map stays the
+    # camera's); after an avoidance the robot is back on its path and the FSM resumes it
+    fsm = RobotFSM(world_map=world_map, goal=goal, remember_obstacles=False)
     #fsm.add_known_points(known_points)
     view.start_trial(fsm, number)
     print(f"Trial {number}: goal {tuple(round(v) for v in goal)}, log {tracker.log_path}", flush=True)
@@ -178,7 +183,7 @@ async def run_trial(number, vision, client, node, view, world_map, goal, calibra
 
 async def main():
     timer = StepTimer()
-    vision = node = view = None
+    vision = client = node = view = None
     try:
         vision = Vision()
         opening = getattr(getattr(vision, "source", None), "open_time_s", 0.0)
@@ -235,6 +240,8 @@ async def main():
                 await asyncio.wait_for(disconnect(node), 2 * SEND_TIMEOUT_S)
             except asyncio.TimeoutError:
                 print("The Thymio does not answer: not unlocked (restart it).", flush=True)
+        if client is not None:
+            client.disconnect()                              # after the Thymio is stopped and unlocked
         if view is not None:
             view.close()
         if vision is not None:
@@ -242,7 +249,17 @@ async def main():
 
 
 if __name__ == "__main__":
+    exit_code = 0
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
         print("Stopped by user.")
+    except Exception:
+        traceback.print_exc()
+        exit_code = 1
+    # tdmclient reads the Thymio Device Manager in a thread that is not a daemon and stays blocked on the
+    # socket even after client.disconnect(): Python would wait for it forever at exit (and a second Ctrl+C
+    # cannot interrupt that wait on Windows). The robot is already stopped and unlocked, the logs closed.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(exit_code)

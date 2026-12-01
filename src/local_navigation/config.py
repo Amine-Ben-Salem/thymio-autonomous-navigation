@@ -1,75 +1,69 @@
-"""Tuning constants of the local navigation (obstacle avoidance).
+r"""Settings of the local navigation, made for our obstacle: a cylinder of 65 mm diameter.
+Units: mm, rad, s; sensor readings are raw prox.horizontal values; speeds in Thymio units (x 0.35 = mm/s).
 
-All proximity values are raw Thymio `prox.horizontal` readings (0 = nothing, ~4500 = touching).
-All speeds are Thymio motor units (the calibration converts them to mm/s, ~0.35 mm/s per unit).
+The path around the object (head-on case; method and drawing: src/local_navigation/README.md):
 
-The thresholds were tuned in the simulator (src/local_navigation/simulation.py) with the sensor model of
-sensors.py. They must be checked on the real robot with notebooks/local_navigation_test.ipynb.
+        C ------------ a ------------ O ------------ a ------------ Q        (the robot's line)
+          \ alpha                                           alpha /
+         x  \                                                   /  x
+              P1 ---------------------- 2y ------------------- P2
+
+    C: where the robot turns (front of the robot Z from the object), O: centre of the object.
+    a = front + Z + radius, the sidestep h = radius + SIDE_GAP + half width,
+    x = h / sin(ALPHA), y = a - x cos(ALPHA).
 """
-from dataclasses import dataclass
+import math
 
+OBSTACLE_RADIUS = 32.5      # our object: 65 mm diameter
+ROBOT_HALF_WIDTH = 56.0     # the Thymio is 112 mm wide
+ROBOT_FRONT = 80.0          # from the middle of the wheel axle to the front of the robot
+SPEED_FACTOR = 0.35         # mm/s per Thymio speed unit  } only used when step() gets no pose (robot tested
+WHEELBASE = 94.6            # mm between the wheels       } alone, its own dead reckoning)
 
-@dataclass
-class LocalNavConfig:
-    # --- Detection: start avoiding when one front sensor exceeds its threshold -------------------
-    # prox.horizontal[0..4] = left, front-left, front, front-right, right. The outer sensors look 40°
-    # to the side, so they only trigger when really close: an obstacle we are passing by is not one
-    # we are about to hit.
-    enter_thresholds: tuple = (2500, 1900, 1700, 1900, 2500)
-    # A real reading is 0 or >= ~1000 (sensors.py): "below 1000" means "nothing within ~11 cm".
-    exit_threshold: float = 1000.0   # front sensors all below this = the way ahead is clear
+# --- The path (change Z, ALPHA, SIDE_GAP: X and Y follow) -------------------------------------------------
+Z = 30.0                    # z: gap between the front of the robot and the object when it starts turning
+ALPHA = math.radians(70)    # alpha: first turn, away from the object
+SIDE_GAP = 10.0             # gap between the robot's side and the object while it drives past it (2y)
+SIDESTEP = OBSTACLE_RADIUS + SIDE_GAP + ROBOT_HALF_WIDTH        # h = 108.5 mm
+X = SIDESTEP / math.sin(ALPHA)                                    # x = 115.5 mm (head-on)
+# y: distance driven along the object PAST its centre (P2 is y beyond the centre, as in the drawing). Head-on
+# with Y_FACTOR = 1, the path is symmetric about the object (y before the centre = y after it). Smaller: the
+# robot turns back towards the path sooner. Simulation (Z 30, SIDE_GAP 10, object up to 3 cm off the path):
+# 0.7 leaves ~9 mm to the object, 0.6 ~4 mm, 0.5 touches it while turning back; the simulator's body has no
+# rear corners, so keep a margin on the robot.
+Y_FACTOR = 0.7
+Y = (ROBOT_FRONT + Z + OBSTACLE_RADIUS - X * math.cos(ALPHA)) * Y_FACTOR    # 74.6 mm (106.6 x 0.7)
+# When the object is not straight ahead, the robot computes its own x and y from where the object is
+# (local_navigator.py, plan()): same shape, a smaller or larger sidestep.
 
-    # --- Wall following (written for "obstacle on the left", mirrored for the right) -------------
-    wall_setpoint: float = 1400.0    # wanted reading of the wall-side sensors (~50 mm gap)
-    wall_lost: float = 500.0         # below this (in practice: reading 0) the wall is lost: corner
-    front_block: float = 2600.0      # front reading above which we pivot in place
-    too_close: float = 3900.0        # front reading above which we back off
+# --- Detection -------------------------------------------------------------------------------------------
+# The robot needs ~2 cm to stop after a reading crosses the threshold (the readings arrive late): it detects
+# the object at Z + BRAKING, and turns about Z from it. The same for the outer sensors (0 and 4, 40 deg to the
+# side): with only Z there, an object ~8 cm beside the path was touched before they reacted (simulation).
+BRAKING = 35.0
+DETECT_DISTANCES = (Z + BRAKING,) * 5   # mm, sensors 0 (left) .. 4 (right)
 
-    follow_speed: float = 90.0       # forward speed while following the wall
-    lost_speed: float = 70.0         # forward speed while curving around a corner
-    lost_turn: float = 35.0          # wheel speed difference / 2 while curving (radius ~ 90 mm)
-    # Sensor 0 looks 40° forward, so it loses the wall ~11 cm before the body has passed the corner:
-    # first drive straight this far, then curve (otherwise the side of the robot hits the corner).
-    corner_straight_mm: float = 130.0
-    speed_factor: float = 0.35       # mm/s per Thymio unit, only to estimate that distance
-    pivot_turn: float = 80.0         # wheel speed while pivoting away from a front obstacle
-    backup_speed: float = 50.0       # reverse speed when too close
-    k_wall: float = 60.0             # gain on the normalised wall error, too close (turn away)
-    k_wall_in: float = 15.0          # same, too far (turn towards the wall): gentler
-    k_front: float = 60.0            # gain pushing away from what is in front
-    max_turn: float = 90.0
+# --- Moves -------------------------------------------------------------------------------------------------
+TURN_SPEED = 80            # turn on the spot: wheels +120 / -120
+TURN_TOLERANCE = math.radians(3)
+FORWARD_SPEED = 90         # straight legs
+K_HEADING = 150.0           # small steering towards the point while going straight
+MAX_TURN = 60
+POINT_TOLERANCE = 10.0      # mm: point reached
+MAX_TIME = 60.0             # s, give up and let the FSM replan
+# While going around, end the avoidance when a sensor sees something far from the object's centre (another
+# object in front). Off: our obstacles are all the same cylinder, placed with room around them, and on the
+# robot (27 Nov) the first estimate of the centre was ~4 cm off: the same cylinder was taken for another
+# object during the first turn, the avoidance stopped and started again from a turned pose.
+CHECK_OTHER_OBJECTS = False
+# A waypoint closer than this to the centre of the object cannot be reached (the wheel axle cannot get there):
+# when the avoidance ends, it is reported as target_blocked (the FSM then replans instead of resuming the path).
+BLOCKED_TARGET_DIST = OBSTACLE_RADIUS + ROBOT_HALF_WIDTH + 10.0  # 98.5 mm
 
-    # --- Leaving the obstacle --------------------------------------------------------------------
-    # With a pose and a target: leave when the target is no longer on the obstacle side
-    # (bearing on the free side, small margin) and nothing is in front.
-    leave_bearing: float = 0.10      # rad
-    min_avoid_dist: float = 15.0     # mm travelled before we may leave (not while pivoting)
-    max_avoid_dist: float = 2500.0   # mm; beyond this give up and ask for a replan (dead end)
-    # The target (waypoint) is under/against the obstacle: while following the wall we came within
-    # target_blocked_radius of it and are now moving away from it again (it was passed without being
-    # reachable), or we went once around the obstacle. Report it: the caller skips that waypoint.
-    # (A reachable target keeps getting closer until the leave rule fires.)
-    target_blocked_radius: float = 250.0   # mm
-    target_passed_margin: float = 30.0     # mm the distance must grow again above its minimum
-    max_lap_angle: float = 6.0             # rad of heading change while avoiding (~ one lap)
-    # Without a pose (reactive mode, robot tested alone): leave after this long with nothing seen.
-    clear_time: float = 1.0          # s
-    min_avoid_time: float = 1.0      # s
-    max_avoid_time: float = 90.0     # s
+# --- Kidnapping: prox.ground.delta is high on the floor and ~0 in the air (measure on the arena: the
+#     threshold must be below the readings on the black paper and above the readings in the air).
+GROUND_THRESHOLD = 50
+LIFTED_TIME = 0.2           # s without floor: picked up
+ON_FLOOR_TIME = 1.0         # s back on the floor: put down (time for the camera to see it again)
 
-    # --- Side choice -----------------------------------------------------------------------------
-    w_sensor_side: float = 1.2       # weight of "which side the obstacle is on" in the sensors
-    w_bearing_side: float = 0.5      # weight of "which side the target is on"
-    side_memory_mm: float = 200.0    # re-entering within this distance of the last exit keeps the side
-    side_memory_s: float = 4.0       # same, in time, when there is no pose
-
-    # --- Kidnapping: the robot is picked up (ground sensors) --------------------------------------
-    # prox.ground.delta (2 values, left and right): light reflected by the surface under the robot,
-    # 0..1023 (course tutorial). High on the floor, about 0 in the air.
-    ground_threshold: float = 50.0   # both sensors below this = no floor under the robot
-    lifted_time: float = 0.2         # s without floor before kidnapping_detected (ignores a bump)
-    on_floor_time: float = 1.0       # s back on the floor before kidnapping_finished: the robot is put
-                                     # down and still, and the camera and the filter relocalise it
-
-    default_dt: float = 0.1          # s, used when step() gets no dt and cannot measure it
-    # (prox.horizontal is updated at 10 Hz, so a 0.1 s control period uses every new reading)
+DEFAULT_DT = 0.1            # s, when step() gets no dt (prox.horizontal is updated at 10 Hz)

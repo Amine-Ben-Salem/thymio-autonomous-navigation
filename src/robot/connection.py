@@ -5,9 +5,11 @@ Handles connection, motor commands, LEDs, and the safety watchdog.
 The navigation modules remain independent of the robot hardware.
 """
 
+import asyncio
 import time
 
 from tdmclient import ClientAsync
+from tdmclient.clientasync import NodeLockError
 from tdmclient.atranspiler import ATranspiler
 
 
@@ -16,6 +18,9 @@ MAX_TARGET = 500
 
 # Safety watchdog (seconds)
 WATCHDOG_S = 1.0
+
+# Connection: give up after this long, with the reason, if the Thymio does not become available.
+CONNECT_TIMEOUT_S = 10.0
 
 # LED colors
 LED_GO = [0, 32, 0]
@@ -57,16 +62,27 @@ _DRIVER_NODES = {}
 _UPDATES = {}
 
 
-async def connect(client=None, use_driver=True):
+async def connect(client=None, use_driver=True, timeout=CONNECT_TIMEOUT_S):
     """Connect to the first available Thymio.
 
     Locks the node and loads the motor driver.
     Returns (client, node).
     """
-    client = client or ClientAsync()
+    if client is None:
+        try:
+            client = ClientAsync()
+        except ConnectionRefusedError:
+            raise RuntimeError("The Thymio Device Manager is not running: open Thymio Suite, then start "
+                               "again.") from None
 
-    node = await client.wait_for_node()
-    await node.lock()
+    if hasattr(client, "NODE_STATUS_AVAILABLE"):         # tdmclient
+        try:
+            node = await asyncio.wait_for(_lock_when_available(client), timeout)
+        except asyncio.TimeoutError:
+            raise RuntimeError(_not_available(client, timeout)) from None
+    else:                                                # simulated robot (tests)
+        node = await client.wait_for_node()
+        await node.lock()
 
     await node.wait_for_variables({
         "prox.horizontal",
@@ -84,6 +100,33 @@ async def connect(client=None, use_driver=True):
     return client, node
 
 
+async def _lock_when_available(client):
+    """Lock the first Thymio once the Thymio Device Manager says it is available.
+
+    The manager first reports a robot as "connected" while it reads its description (longer with the radio
+    dongle), and only then "available": locking it before (wait_for_node() then node.lock(), as before) gave
+    "Node lock error (current status: connected)" right after switching the robot on or restarting main.py.
+    """
+    while True:
+        try:
+            return await client.lock(wait_for_busy_node=True)    # waits for "available", then locks
+        except NodeLockError:                                    # taken in between: wait and try again
+            await client.sleep(0.2)
+
+
+def _not_available(client, timeout):
+    """Why no Thymio could be locked within `timeout` s."""
+    node = client.first_node()
+    if node is None:
+        return (f"No Thymio seen in {timeout:.0f} s: is it switched on, with the radio dongle plugged in "
+                "(or the cable)?")
+    if node.status == client.NODE_STATUS_BUSY:
+        return ("The Thymio is used by another program (a Thymio Suite programming window, a notebook, "
+                "another main.py): close it, then start again.")
+    return (f"The Thymio is seen but still not ready after {timeout:.0f} s: switch it off and on again, "
+            "or use the cable.")
+
+
 def track_updates(node):
     """Count the variable messages the node sends (tdmclient listener), to notice a lost link."""
     if not hasattr(node, "add_variables_changed_listener"):
@@ -91,7 +134,8 @@ def track_updates(node):
     _UPDATES[id(node)] = 0
 
     def on_variables(_node, _variables):
-        _UPDATES[id(node)] += 1
+        if id(node) in _UPDATES:          # messages can still arrive after disconnect() has removed the node
+            _UPDATES[id(node)] += 1
 
     node.add_variables_changed_listener(on_variables)
 

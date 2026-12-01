@@ -1,316 +1,316 @@
-"""Local navigation: avoid obstacles that are not on the global map, using the proximity sensors.
+"""Local navigation: go around our object (a cylinder of known size) with turns on the spot and straight lines,
+and come back onto the path.
 
-Algorithm (Bug-style wall following):
-1. DETECT: an obstacle is "in the way" when a front sensor exceeds its threshold
-   (config.enter_thresholds; the outer sensors need a closer obstacle).
-2. CHOOSE A SIDE to go around it: keep the obstacle on the side where the sensors see more of it
-   (turn away from its bulk), tie-broken by the side of the target (turn towards the target). If we
-   re-hit an obstacle right after leaving one, we keep the previous side (no left/right ping-pong).
-3. FOLLOW ITS WALL: proportional control of the wall-side sensors around a setpoint, pivot in place
-   when something is in front, back off when touching, curve around corners when the wall is lost.
-4. LEAVE when, with a pose and a target, the target is no longer on the obstacle side of the robot
-   (it is ahead or on the free side) and the way ahead is clear: heading for the target then moves
-   away from the obstacle. Without a pose/target (robot tested alone), leave once nothing has been
-   seen for `clear_time`.
-5. HAND BACK: on the step where avoidance ends, the command has `finished=True`; the caller (main FSM)
-   should then replan from the current pose (see README.md).
-6. KIDNAPPING: given the ground sensors (`ground`), when neither of them sees the floor for
-   `lifted_time`, the robot was picked up: the avoidance is forgotten and every command has
-   `kidnapping_detected=True` until the robot has been back on the floor for `on_floor_time`. That step
-   has `kidnapping_finished=True`: the caller relocalises and replans.
+Same structure as the course's solution of session 4: a state variable, a condition to change state, one
+behaviour per state.
 
-Everything is written for "obstacle on the left" and mirrored for the right (sensors and wheels
-swapped, bearing negated), so both sides behave identically.
+    IDLE --(a front sensor sees the object)--> TURN <--------------------+
+                                                 |  facing the point      | point reached, more points
+                                                 v                        |
+                                              FORWARD --------------------+
+                                                 | last point reached
+                                                 v
+    IDLE <--(heading along the path: finished)-- ALIGN
+    any state --(no floor under the robot)--> KIDNAPPED --(1 s back on the floor)--> IDLE
 
-The class does no I/O: give it prox.horizontal (+ optionally pose and target) every loop, apply the
-returned wheel speeds when `active` is True. Conventions (docs/conventions.md): map frame, mm, rad,
-theta counter-clockwise from +x; wheel speeds in Thymio units.
+When the object is seen, plan() computes once the three corners of the path (drawing in config.py):
+P1 (after the turn by ALPHA and x mm), P2 (driving along the object until y = config.Y mm past its centre),
+Q (back on the line, the first diagonal mirrored). Then the robot does: turn to P1, go to P1, turn to P2, go to P2, turn to Q,
+go to Q, turn along the path. Head-on, these are exactly: turn ALPHA, forward X, turn back, forward to Y past
+the centre (2Y when Y_FACTOR = 1), turn ALPHA, forward X, turn back.
+
+Not head-on: the same shape, with the sidestep measured from where the object really is (plan()).
+No room on either side (the FSM's map check): the robot only turns until the object is on its side, and gives
+up (finished): the FSM plans another way.
+
+self.xxx is the memory of the navigator between two steps (like the global variables of the course's code).
+Units: mm, rad, s; theta counter-clockwise from +x; wheel speeds in Thymio units.
 """
 import math
-import time
 from dataclasses import dataclass
-from typing import Optional, Sequence
+from typing import Optional
 
-import numpy as np
+from . import config
+from .sensors import SENSOR_POSES, prox_to_distance, reading
 
-from .config import LocalNavConfig
-from .sensors import as_prox_array, mirror
-
-IDLE = "idle"
-AVOIDING = "avoiding"
-KIDNAPPED = "kidnapped"
-
-LEFT = "left"     # obstacle kept on the robot's left: the robot goes around it clockwise
-RIGHT = "right"   # obstacle kept on the robot's right: counter-clockwise
+IDLE, TURN, FORWARD, ALIGN, KIDNAPPED = "idle", "turn", "forward", "align", "kidnapped"
+LEFT, RIGHT = "left", "right"   # side of the robot where the object is passed
+DETECT_READINGS = [reading(d) for d in config.DETECT_DISTANCES]   # the detection distances as readings
 
 
 def wrap_angle(a):
+    """Angle in (-pi, pi]."""
     return (a + math.pi) % (2 * math.pi) - math.pi
 
 
-def bearing_to(pose, target):
-    """Angle of the target seen from the robot, in (-pi, pi], positive = target on the left."""
+def bearing_to(pose, point):
+    """Angle of a point seen from the robot, in (-pi, pi], positive = on the left."""
     x, y, theta = pose
-    return wrap_angle(math.atan2(target[1] - y, target[0] - x) - theta)
+    return wrap_angle(math.atan2(point[1] - y, point[0] - x) - theta)
 
 
 @dataclass
 class LocalCommand:
-    """Result of one LocalNavigator.step().
-
-    active:   True -> local navigation drives: send (left, right) to the motors.
-              False -> the caller (global navigation / motion control) drives.
-    finished: True only on the step where an avoidance ends: replan / resume the global path now.
-    target_blocked: with finished, the target given to step() is under/against the obstacle and
-              cannot be reached: skip to the next waypoint (do not replan to the same point).
-    kidnapping_detected: True while the robot is off the floor (picked up), and until it has been
-              back on the floor for config.on_floor_time: stop the motors, do not plan.
-    kidnapping_finished: True only on the step where the kidnapping ends (robot back on the floor
-              and still): relocalise and replan now. Both need `ground` in step().
-    reason:   why the avoidance or the kidnapping started/ended ("obstacle", "target on free side",
-              "clear", "target blocked", "too long", "kidnapping: ..."), for logs.
+    """What step() returns. The FSM reads:
+    active:   True -> drive with (left, right); False -> the FSM's motion control drives.
+    finished: True only on the step where the robot is back on its path (or gives up): resume or replan.
+    target_blocked: with finished, the waypoint is against the object (cannot be reached).
+    center:   with finished, the estimated centre of the object (the FSM can put it on its map).
+    kidnapping_detected: True while the robot is off the floor (and 1 s after): stop.
+    kidnapping_finished: True once, when it has been back on the floor for 1 s: replan.
     """
-    active: bool
+    active: bool = False
     left: float = 0.0
     right: float = 0.0
     state: str = IDLE
     side: Optional[str] = None
     finished: bool = False
     target_blocked: bool = False
+    center: Optional[tuple] = None
     kidnapping_detected: bool = False
     kidnapping_finished: bool = False
     reason: str = ""
 
 
 class LocalNavigator:
-    def __init__(self, config: Optional[LocalNavConfig] = None):
-        self.cfg = config or LocalNavConfig()
+    def __init__(self):
+        # Set by the FSM: path_is_free(points) -> bool, True when the robot driving through these points stays
+        # clear of the map obstacles and of the arena edges. None: not checked.
+        self.path_is_free = None
         self.reset()
 
     def reset(self):
-        """Forget everything (e.g. after a kidnapping or a new goal)."""
-        self._reset_avoidance()
-        self.kidnapped = False
-        self._no_floor_time = 0.0
-        self._floor_time = 0.0
-
-    def _reset_avoidance(self):
+        """Forget everything (after a kidnapping, a new goal, ...)."""
         self.state = IDLE
-        self.side: Optional[str] = None
-        self.avoid_dist = 0.0
-        self.avoid_time = 0.0
-        self.clear_time = 0.0
-        self.turned = 0.0
-        self.min_target_dist = math.inf
-        self._last_pose = None
-        self._last_t = None
-        self._last_exit_side = None
-        self._last_exit_pose = None
-        self._time_since_exit = math.inf
-
-    # ------------------------------------------------------------------ queries
-    def obstacle_in_way(self, prox: Sequence[float]) -> bool:
-        """True when a front sensor exceeds its detection threshold."""
-        p = as_prox_array(prox)
-        return bool(np.any(p[:5] > np.asarray(self.cfg.enter_thresholds)))
+        self.side = None
+        self.center = None            # estimated centre of the object
+        self.samples = []             # centres seen by the sensors (x, y, weight), averaged into center
+        self.origin = (0.0, 0.0)      # where the object was seen: the line to come back to starts there
+        self.side_sign = -1           # +1: pass on the left, -1: on the right
+        self.points = []              # the corners of the path: P1, P2, Q
+        self.next = 0                 # which of them the robot is going to
+        self.heading = 0.0            # direction of the path, for the last turn
+        self.no_room = False          # no side is clear: only turn, then give up
+        self.turned = 0.0             # heading change since the object was seen (rad, read by the FSM)
+        self.last_heading = None
+        self.time = 0.0
+        self.own_pose = (0.0, 0.0, 0.0)   # dead reckoning, used only when step() gets no pose
+        self.last_wheels = (0.0, 0.0)
+        self.no_floor_time = 0.0
+        self.floor_time = 0.0
+        self.kidnapped = False
 
     @property
-    def active(self) -> bool:
-        return self.state == AVOIDING
+    def active(self):
+        return self.state in (TURN, FORWARD, ALIGN)
 
-    # ------------------------------------------------------------------ main entry
-    def step(self, prox: Sequence[float], pose: Optional[Sequence[float]] = None,
-             target: Optional[Sequence[float]] = None, dt: Optional[float] = None,
-             can_skip: bool = True, ground: Optional[Sequence[float]] = None) -> LocalCommand:
-        """One control step.
+    def obstacle_in_way(self, prox):
+        """A front sensor reads more than its detection threshold."""
+        return any(prox[i] > DETECT_READINGS[i] for i in range(5))
 
-        prox:     node.v.prox.horizontal (7 values).
-        pose:     (x, y, theta) estimated pose (filtering), or None.
-        target:   (x, y) point the robot is heading for (current waypoint or goal), or None.
-        dt:       seconds since the previous call; measured with time.monotonic() if None.
-        can_skip: False when target is the final goal: never report it blocked, keep going around.
-        ground:   node.v.prox.ground.delta (2 values) for the kidnapping detection, or None (no detection).
+    # ---------------------------------------------------------------------------------------- main step
+    def step(self, prox, pose=None, target=None, dt=None, can_skip=True, ground=None, real_prox=None):
+        """One control step (call it at every iteration, ~10 Hz).
+
+        prox:   prox.horizontal (7 values, possibly with the FSM's virtual readings of the map obstacles).
+        real_prox: the real readings alone, when prox has virtual ones: the object is detected and located
+                with them; the virtual ones only count in the choice of the side.
+        pose:   (x, y, theta) of the filter, or None (robot tested alone: dead reckoning of the commands).
+        target: (x, y) waypoint the robot is heading for, or None.
+        can_skip: False for the final goal: never report it blocked.
+        ground: prox.ground.delta (2 values) for the kidnapping detection, or None.
         """
-        cfg = self.cfg
-        p = as_prox_array(prox)
-        dt = self._dt(dt)
-        moved, turned = self._moved(pose)
-        has_nav = pose is not None and target is not None
+        dt = dt or config.DEFAULT_DT
+        pose = self.update_pose(pose, dt)
+        real = prox if real_prox is None else real_prox
 
         if ground is not None:
-            kidnapping = self._check_ground(ground, dt)
+            kidnapping = self.check_ground(ground, dt)
             if kidnapping is not None:
                 return kidnapping
 
+        reason = ""
         if self.state == IDLE:
-            self._time_since_exit += dt
-            if not self.obstacle_in_way(p):
-                return LocalCommand(active=False, state=IDLE)
-            self._start(p, pose, target)
-            reason = "obstacle"
+            if not self.obstacle_in_way(real):
+                return LocalCommand()                    # nothing in front: motion control drives
+            self.plan(real, prox, pose, target)
+            reason = (f"object seen, passing on the {self.side}" if not self.no_room else
+                      "object seen, no room on either side (map obstacle or arena edge)")
         else:
-            reason = ""
-            self.avoid_time += dt
-            self.avoid_dist += moved
-            self.turned += turned
+            self.time += dt
+            if self.time > config.MAX_TIME:
+                return self.finish(target, can_skip, "too long")
+            if config.CHECK_OTHER_OBJECTS and self.another_object(real, pose):
+                return self.finish(target, can_skip, "another object in front")
 
-        # Canonical frame: obstacle on the left.
-        q = p if self.side == LEFT else mirror(p)
-        front_all = max(q[1], q[2], q[3])
-        self.clear_time = self.clear_time + dt if max(q[:5]) < cfg.exit_threshold else 0.0
+        if self.state == TURN:                           # turn on the spot until facing the next point
+            if self.next == 0 and not self.no_room and any(real[i] > 0 for i in range(5)):
+                self.locate(real, pose)                  # first turn: the sensors sweep across the object,
+                self.points = self.corners(self.side_sign)   # a better centre, the path follows
+            error = bearing_to(pose, self.points[self.next])
+            if abs(error) > config.TURN_TOLERANCE:
+                return self.turn(error, reason)
+            if self.no_room:                             # turned until the object is on the side: give up
+                return self.finish(target, can_skip, "no room to go around it (map obstacle or arena edge)")
+            self.state = FORWARD
 
-        # --- leaving conditions
-        if self.state == AVOIDING and not reason:
-            end = None
-            blocked = False
-            if has_nav:
-                dist = math.dist(pose[:2], target[:2])
-                self.min_target_dist = min(self.min_target_dist, dist)
-                beta = bearing_to(pose, target)
-                beta_c = beta if self.side == LEFT else -beta   # > 0: target on the obstacle side
-                if (self.avoid_dist >= cfg.min_avoid_dist and beta_c < cfg.leave_bearing
-                        and front_all < cfg.exit_threshold):
-                    end = "target on free side"
-                elif can_skip and (self.min_target_dist < cfg.target_blocked_radius and
-                                   dist > self.min_target_dist + cfg.target_passed_margin):
-                    end, blocked = "target blocked (passed it without reaching it)", True
-                elif can_skip and abs(self.turned) > cfg.max_lap_angle:
-                    end, blocked = "target blocked (went around the obstacle)", True
-                elif self.avoid_dist > cfg.max_avoid_dist:
-                    end = "too long"
+        if self.state == FORWARD:                        # go straight to it
+            point = self.points[self.next]
+            error = bearing_to(pose, point)
+            if math.dist(pose[:2], point) > config.POINT_TOLERANCE and abs(error) < math.pi / 2:
+                turn = max(-config.MAX_TURN, min(config.MAX_TURN, config.K_HEADING * error))
+                return self.drive(config.FORWARD_SPEED - turn, config.FORWARD_SPEED + turn, reason)
+            self.next += 1                               # reached (or just passed)
+            if self.next < len(self.points):
+                self.state = TURN
+                return self.turn(bearing_to(pose, self.points[self.next]), reason)
+            self.state = ALIGN
+
+        error = wrap_angle(self.heading - pose[2])       # ALIGN: turn on the spot along the path
+        if abs(error) > config.TURN_TOLERANCE:
+            return self.turn(error, reason)
+        return self.finish(target, can_skip, "back on the path, past the object")
+
+    # ---------------------------------------------------------------------------------------- the plan
+    def plan(self, real, prox, pose, target):
+        """The object is seen: where it is (real readings), by which side to pass (all readings + the map),
+        and the three points P1, P2, Q."""
+        # Centre of the object: each sensor that sees it gives a point of its surface; the centre is one radius
+        # further along that sensor's direction. The estimates of these sensors are averaged, weighted by their
+        # readings (a closer sensor reads more and is more accurate; one sensor alone can be ~2 cm off when the
+        # object is not straight in front of it).
+        # While the robot turns the first time, more readings are added (step()).
+        x, y, th = pose
+        self.samples = []
+        self.locate(real, pose)
+
+        # The line to come back to: from here towards the waypoint (the global path), else straight ahead.
+        self.origin, self.heading = (x, y), th
+        if target is not None and math.dist(pose[:2], target) > 100:
+            self.heading = math.atan2(target[1] - y, target[0] - x)
+        beside = self.in_line_frame(self.center)[1]      # the object is `beside` mm to the left of the line
+
+        # Side: the one where the sensors read less (the FSM's virtual readings of the black obstacles count
+        # too); the same: away from the object; head-on: the right.
+        left, right = prox[0] + prox[1], prox[3] + prox[4]
+        if abs(left - right) > 300:
+            side = -1 if left > right else 1             # +1: pass on the left, -1: on the right
+        elif abs(beside) > 10:
+            side = -1 if beside > 0 else 1
+        else:
+            side = -1
+
+        self.no_room = False
+        if self.path_is_free is not None and not self.path_is_free([pose[:2]] + self.corners(side)):
+            if self.path_is_free([pose[:2]] + self.corners(-side)):
+                side = -side                             # the map says: the other side
             else:
-                if self.avoid_time >= cfg.min_avoid_time and self.clear_time >= cfg.clear_time:
-                    end = "clear"
-            if end is None and self.avoid_time > cfg.max_avoid_time:
-                end = "too long"
-            if end is not None:
-                self._finish(pose)
-                return LocalCommand(active=False, state=IDLE, side=self._last_exit_side,
-                                    finished=True, target_blocked=blocked, reason=end)
-
-        left, right = self._follow_wall(q, dt)
-        if self.side == RIGHT:
-            left, right = right, left
-        return LocalCommand(active=True, left=left, right=right, state=AVOIDING,
-                            side=self.side, reason=reason)
-
-    # ------------------------------------------------------------------ internals
-    def _check_ground(self, ground, dt):
-        """Kidnapping detection with the ground sensors. A command while kidnapped, else None."""
-        cfg = self.cfg
-        g = np.asarray(ground, dtype=float).reshape(-1)[:2]
-        if np.all(g < cfg.ground_threshold):       # neither sensor sees the floor
-            self._no_floor_time += dt
-            self._floor_time = 0.0
+                self.no_room = True
+        self.side_sign, self.side = side, (LEFT if side > 0 else RIGHT)
+        if self.no_room:
+            # Turn towards the object's side until the object is beside the robot (its front clears it: it was
+            # detected far enough; the other way is where the map obstacle is), so that the FSM's new path does
+            # not start facing it; then give up.
+            towards = -1 if bearing_to(pose, self.center) < 0 else 1           # -1: turn right
+            a = math.atan2(self.center[1] - y, self.center[0] - x) + towards * math.pi / 2
+            self.points = [(x + 100 * math.cos(a), y + 100 * math.sin(a))]
         else:
-            self._floor_time += dt
-            self._no_floor_time = 0.0
-        eps = 1e-6                                  # 10 x 0.1 s must count as 1 s
-        if not self.kidnapped:
-            if self._no_floor_time < cfg.lifted_time - eps:
-                return None
-            self._reset_avoidance()                 # it will be put down somewhere else
-            self.kidnapped = True
-            self.state = KIDNAPPED
-            return LocalCommand(active=False, state=KIDNAPPED, kidnapping_detected=True,
-                                reason="kidnapping: no floor under the robot")
-        if self._floor_time >= cfg.on_floor_time - eps:
-            self.kidnapped = False
-            self.state = IDLE
-            return LocalCommand(active=False, state=IDLE, kidnapping_finished=True,
-                                reason="kidnapping finished: back on the floor")
-        return LocalCommand(active=False, state=KIDNAPPED, kidnapping_detected=True)
+            self.points = self.corners(side)
+        self.state, self.next, self.time, self.turned = TURN, 0, 0.0, 0.0
 
-    def _start(self, p, pose, target):
-        self.state = AVOIDING
-        self.avoid_dist = 0.0
-        self.avoid_time = 0.0
-        self.clear_time = 0.0
-        self.turned = 0.0
-        self.min_target_dist = math.inf
-        self._corner_dist = 0.0
-        self.side = self._choose_side(p, pose, target)
+    def locate(self, real, pose):
+        """Add the centre seen now by each sensor (weighted by its reading: a closer sensor reads more and is more
+        accurate) to the samples, and set the centre to their weighted average."""
+        for i in range(5):
+            if real[i] > 0:
+                cx, cy = self.surface_point(i, real[i], pose, config.OBSTACLE_RADIUS)
+                self.samples.append((cx, cy, real[i]))
+        total = sum(w for _, _, w in self.samples)
+        self.center = (sum(cx * w for cx, _, w in self.samples) / total, sum(cy * w for _, cy, w in self.samples) / total)
 
-    def _finish(self, pose):
-        self._last_exit_side = self.side
-        self._last_exit_pose = None if pose is None else np.array(pose[:2], dtype=float)
-        self._time_since_exit = 0.0
+    def in_line_frame(self, point):
+        """(along, beside): a point along the line to come back to, and to its left."""
+        c, s = math.cos(self.heading), math.sin(self.heading)
+        dx, dy = point[0] - self.origin[0], point[1] - self.origin[1]
+        return dx * c + dy * s, -dx * s + dy * c
+
+    def corners(self, side):
+        """P1, P2, Q for passing on this side (+1: left). Head-on: the drawing of config.py."""
+        ahead, beside = self.in_line_frame(self.center)
+        sidestep = beside + side * config.SIDESTEP          # where the robot drives past the object, from its line
+        if side * sidestep < 20:                         # the object is already almost out of the way
+            sidestep = side * 20
+        along = abs(sidestep) / math.tan(config.ALPHA)   # x cos(alpha): progress on the diagonal
+        past = max(along, ahead + config.Y)                     # P2: y past the centre of the object
+        u = [along, past, past + along]                         # P1, P2, Q along the line (Q: mirror of P1)
+        v = [sidestep, sidestep, 0.0]                           # and beside it
+        c, s = math.cos(self.heading), math.sin(self.heading)
+        return [(self.origin[0] + uk * c - vk * s, self.origin[1] + uk * s + vk * c) for uk, vk in zip(u, v)]
+
+    def surface_point(self, i, value, pose, extra=0.0):
+        """The point sensor i sees (value > 0), `extra` mm further along its direction."""
+        x, y, th = pose
+        sx, sy, sa = SENSOR_POSES[i]
+        d = float(prox_to_distance(value)) + extra
+        return (x + math.cos(th) * sx - math.sin(th) * sy + d * math.cos(th + sa),
+                y + math.sin(th) * sx + math.cos(th) * sy + d * math.sin(th + sa))
+
+    def another_object(self, prox, pose):
+        """A sensor sees, closer than the detection distance, something far from the object being avoided."""
+        for i in range(5):
+            if prox[i] > DETECT_READINGS[i]:
+                if math.dist(self.surface_point(i, prox[i], pose), self.center) > config.OBSTACLE_RADIUS + 30:
+                    return True
+        return False
+
+    # ---------------------------------------------------------------------------------------- commands
+    def turn(self, error, reason=""):
+        speed = config.TURN_SPEED if error > 0 else -config.TURN_SPEED    # error > 0: turn left
+        return self.drive(-speed, speed, reason)
+
+    def drive(self, left, right, reason=""):
+        self.last_wheels = (left, right)
+        return LocalCommand(active=True, left=left, right=right, state=self.state, side=self.side, reason=reason)
+
+    def finish(self, target, can_skip, reason):
+        """Back to IDLE, the FSM takes over."""
+        blocked = (can_skip and target is not None and self.center is not None
+                   and math.dist(target, self.center) < config.BLOCKED_TARGET_DIST)
         self.state = IDLE
-        self.side = None
+        return LocalCommand(finished=True, target_blocked=blocked, side=self.side, center=self.center,
+                            reason=reason)
 
-    def _choose_side(self, p, pose, target) -> str:
-        cfg = self.cfg
-        # Re-hit just after leaving: keep the same side.
-        if self._last_exit_side is not None:
-            if pose is not None and self._last_exit_pose is not None:
-                near = np.linalg.norm(np.asarray(pose[:2]) - self._last_exit_pose) < cfg.side_memory_mm
-            else:
-                near = self._time_since_exit < cfg.side_memory_s
-            if near:
-                return self._last_exit_side
-        # > 0: the obstacle is more on the left -> keep it on the left.
-        sensor_score = ((2 * p[0] + p[1]) - (2 * p[4] + p[3])) / (3 * 4500.0)
-        # > 0: the target is on the left -> go around by the left, i.e. keep the obstacle on the right.
-        bearing_score = 0.0
-        if pose is not None and target is not None:
-            bearing_score = bearing_to(pose, target) / (math.pi / 2)
-        score = cfg.w_sensor_side * sensor_score - cfg.w_bearing_side * bearing_score
-        return LEFT if score >= 0 else RIGHT
-
-    def _follow_wall(self, q, dt):
-        """Wheel speeds (left, right) keeping an obstacle on the LEFT. q: canonical readings."""
-        cfg = self.cfg
-        front = max(q[1], q[2])           # in the way, or nose turned into the wall
-        wall = max(q[0], q[1])            # wall-side reading
-        free_front = q[3]                 # something ahead on the free side (narrow passage)
-        lost = False
-
-        if max(front, free_front) > cfg.too_close:
-            forward, turn = -cfg.backup_speed, -cfg.pivot_turn / 2
-        elif front > cfg.front_block:
-            forward, turn = 0.0, -cfg.pivot_turn
+    # ---------------------------------------------------------------------------------------- kidnapping
+    def check_ground(self, ground, dt):
+        """Kidnapping with the ground sensors. A command while kidnapped, else None."""
+        if ground[0] < config.GROUND_THRESHOLD and ground[1] < config.GROUND_THRESHOLD:
+            self.no_floor_time, self.floor_time = self.no_floor_time + dt, 0.0
         else:
-            forward = cfg.follow_speed * (1.0 - 0.7 * front / cfg.front_block)
-            turn = -cfg.k_front * front / cfg.front_block
-            if wall >= cfg.wall_lost:
-                err = (cfg.wall_setpoint - wall) / cfg.wall_setpoint   # > 0: too far from the wall
-                # Approach the wall gently, move away from it firmly: no sensor sees the side of the
-                # body next to the wheels, so steering in too hard makes it graze corners.
-                turn += (cfg.k_wall_in if err > 0 else cfg.k_wall) * err
-            elif front < cfg.exit_threshold:
-                # Wall lost and nothing ahead: we are at a corner. Go straight until the body has
-                # passed it, then curve around it.
-                if self._corner_dist < cfg.corner_straight_mm:
-                    forward, turn = cfg.follow_speed, 0.0
-                else:
-                    forward, turn = cfg.lost_speed, cfg.lost_turn
-                self._corner_dist += forward * cfg.speed_factor * dt
-                lost = True
-            # Keep away from something on the free side, gently.
-            turn += 0.5 * cfg.k_front * free_front / cfg.front_block
-        if not lost:
-            self._corner_dist = 0.0
-        turn = float(np.clip(turn, -cfg.max_turn, cfg.max_turn))
-        # turn > 0 = counter-clockwise (right wheel faster).
-        return forward - turn, forward + turn
+            self.floor_time, self.no_floor_time = self.floor_time + dt, 0.0
+        eps = 1e-6                                   # 10 x 0.1 s must count as 1 s
+        if not self.kidnapped:
+            if self.no_floor_time < config.LIFTED_TIME - eps:
+                return None
+            self.reset()                             # forget the avoidance: it will be put down elsewhere
+            self.kidnapped, self.state = True, KIDNAPPED
+            return LocalCommand(state=KIDNAPPED, kidnapping_detected=True,
+                                reason="kidnapping: no floor under the robot")
+        if self.floor_time < config.ON_FLOOR_TIME - eps:
+            return LocalCommand(state=KIDNAPPED, kidnapping_detected=True)
+        self.kidnapped, self.state = False, IDLE
+        return LocalCommand(kidnapping_finished=True, reason="kidnapping finished: back on the floor")
 
-    def _dt(self, dt):
-        now = time.monotonic()
-        if dt is None:
-            dt = self.cfg.default_dt if self._last_t is None else min(now - self._last_t, 0.5)
-        self._last_t = now
-        return float(dt)
-
-    def _moved(self, pose):
-        """Distance travelled and heading change since the previous step (0, 0 without pose)."""
-        if pose is None:
-            self._last_pose = None
-            return 0.0, 0.0
-        p = np.array(pose[:3], dtype=float)
-        if self._last_pose is None:
-            d, dth = 0.0, 0.0
-        else:
-            d = float(np.linalg.norm(p[:2] - self._last_pose[:2]))
-            dth = wrap_angle(p[2] - self._last_pose[2])
-        self._last_pose = p
-        return d, dth
+    # ---------------------------------------------------------------------------------------- pose
+    def update_pose(self, pose, dt):
+        """The pose to use, and the heading change since the object was seen (self.turned)."""
+        if pose is None:                             # no pose: integrate the last wheel commands
+            x, y, th = self.own_pose
+            left, right = self.last_wheels if self.active else (0.0, 0.0)
+            v = (left + right) / 2 * config.SPEED_FACTOR
+            w = (right - left) * config.SPEED_FACTOR / config.WHEELBASE
+            self.own_pose = pose = (x + v * dt * math.cos(th), y + v * dt * math.sin(th), wrap_angle(th + w * dt))
+        pose = tuple(float(v) for v in pose[:3])
+        if self.last_heading is not None and self.active:
+            self.turned += wrap_angle(pose[2] - self.last_heading)
+        self.last_heading = pose[2]
+        return pose
