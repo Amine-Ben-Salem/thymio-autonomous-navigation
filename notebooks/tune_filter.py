@@ -104,11 +104,29 @@ def score(all_errors):
             "err": np.sqrt((e[:, 1:4] ** 2).mean(axis=0))}
 
 
+def frozen_speeds_s(d):
+    """Longest time [s] during which the measured wheel speeds stay exactly the same and not zero. While the
+    robot drives they change at every sample (noise of a few units); a long frozen stretch means that the
+    Thymio stopped sending its variables (seen once, 643 s on 2026-11-24): the log does not test the filter."""
+    same = (np.diff(d["speed_left"]) == 0) & (np.diff(d["speed_right"]) == 0) & \
+           ((d["speed_left"][1:] != 0) | (d["speed_right"][1:] != 0))
+    longest, start = 0.0, None
+    for i, s in enumerate(same):
+        if s and start is None:
+            start = i
+        if not s:
+            start = None
+        if start is not None:
+            longest = max(longest, d["t"][i + 1] - d["t"][start])
+    return longest
+
+
 def evaluate(logs, masks, calib, args, k_mult, min_std, wheelbase):
     c = calib if wheelbase is None else calib.__class__(**{**calib.__dict__, "wheelbase_mm": wheelbase})
     k = {"k_distance": ekf_module.K_DISTANCE * k_mult[0], "k_turn": ekf_module.K_TURN * k_mult[1],
          "k_drift": ekf_module.K_DRIFT * k_mult[2]}
-    camera_std = (args.camera_std[0], args.camera_std[0], np.radians(args.camera_std[1]))
+    camera_std = (None if args.camera_by_place       # as main.py: tracker.camera_std_at(y)
+                  else (args.camera_std[0], args.camera_std[0], np.radians(args.camera_std[1])))
     errs, n_events = [], {"rejected": 0, "reset": 0}
     for d, m in zip(logs, masks):
         est, std, events = replay(d, m, c, camera_std, args.camera_delay, min_std, k)
@@ -129,6 +147,11 @@ def main():
     ap.add_argument("--hide-every", type=float, default=15.0, help="s between extra hidden windows (0: none)")
     ap.add_argument("--hide-for", type=float, default=6.0, help="s, length of the extra hidden windows")
     ap.add_argument("--camera-std", nargs=2, type=float, default=(5.0, 3.0), metavar=("MM", "DEG"))
+    ap.add_argument("--camera-by-place", action="store_true",
+                    help="accuracy of the camera measured on the final arena, depending on y (as main.py) "
+                         "instead of --camera-std")
+    ap.add_argument("--max-frozen", type=float, default=10.0,
+                    help="s; logs whose wheel speeds stay frozen longer than this are skipped")
     ap.add_argument("--camera-delay", type=float, default=tracker_module.CAMERA_EXTRA_DELAY)
     ap.add_argument("--wheelbase", type=float, nargs="*", default=[None],
                     help="effective wheelbases to try, mm (default: the calibration)")
@@ -140,6 +163,11 @@ def main():
 
     paths = args.logs or sorted(glob.glob(os.path.join(LOG_DIR, "*.csv")))
     logs = [d for d in map(load_log, paths) if len(d.get("t", [])) > 100]
+    frozen = [frozen_speeds_s(d) for d in logs]
+    for d, s in zip(logs, frozen):
+        if s > args.max_frozen:
+            print(f"skipped {d['name']}: wheel speeds frozen for {s:.0f} s (Thymio not answering)")
+    logs = [d for d, s in zip(logs, frozen) if s <= args.max_frozen]
     masks = [hidden_mask(d, args.hide_every, args.hide_for) for d in logs]
     calib = load_calibration(robot=args.robot)
     hidden_s = sum(float(np.sum(np.diff(d["t"])[m[1:]])) for d, m in zip(logs, masks))
@@ -185,6 +213,9 @@ def print_header():
 
 
 def print_row(label, s, ev):
+    if s is None:                    # the camera was never hidden: only the rejections and resets
+        print(f"{label:52s} | {'camera never hidden':>21s} | {'':>18s} | {'':>16s} | {ev['rejected']}/{ev['reset']}")
+        return
     print(f"{label:52s} | {s['in3'][0]:5.0f} {s['in3'][1]:5.0f} {s['in3'][2]:5.0f} %   | "
           f"{s['sigma'][0]:4.1f} {s['sigma'][1]:4.1f} {np.degrees(s['sigma'][2]):4.1f} d | "
           f"{s['err'][0]:4.1f} {s['err'][1]:4.1f} {np.degrees(s['err'][2]):4.1f} d | {ev['rejected']}/{ev['reset']}")
