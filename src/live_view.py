@@ -72,6 +72,21 @@ def ellipse_points(mean_xy, cov_xy, n_sigma=2.0, n=48):
     return (vecs @ (n_sigma * np.sqrt(np.clip(vals, 0, None))[:, None] * circle)).T + np.asarray(mean_xy)
 
 
+def draw_pose(img, arena, pose, colour, length=60.0):
+    """A pose (x, y, theta) in mm on the camera image: a dot and an arrow along the heading."""
+    x, y, th = pose[:3]
+    a, b = arena.to_image([(x, y), (x + length * np.cos(th), y + length * np.sin(th))])
+    cv2.circle(img, _pt(a), 6, colour, -1)
+    cv2.arrowedLine(img, _pt(a), _pt(b), colour, 3, tipLength=0.3)
+
+
+def draw_estimate(img, arena, pose, cov, colour=ORANGE):
+    """The filter pose with the 2-sigma ellipse of its position."""
+    pts = ellipse_points(pose[:2], cov[:2, :2])
+    cv2.polylines(img, [np.round(arena.to_image(pts)).astype(np.int32)], True, colour, 2)
+    draw_pose(img, arena, pose, colour)
+
+
 def _text(img, text, org, scale=0.55, colour=BAR_FG, thick=1):
     cv2.putText(img, text, org, FONT, scale, colour, thick, cv2.LINE_AA)
 
@@ -215,11 +230,9 @@ class LiveView:
         img = draw(base, self.vision, None, self.world_map, self.grown, path)
         if arena is not None:
             if self.camera_pose is not None:
-                self._draw_pose(img, arena, self.camera_pose, GREEN)
+                draw_pose(img, arena, self.camera_pose, GREEN)
             if self.tracker is not None and self.tracker.initialized:
-                pts = ellipse_points(self.tracker.pose[:2], self.tracker.P[:2, :2])
-                cv2.polylines(img, [np.round(arena.to_image(pts)).astype(np.int32)], True, ORANGE, 2)
-                self._draw_pose(img, arena, self.tracker.pose, ORANGE)
+                draw_estimate(img, arena, self.tracker.pose, self.tracker.P)
         self._draw_overlay(img)
         return img
 
@@ -246,13 +259,6 @@ class LiveView:
             else:
                 self._segments = self._path = None
         return self._segments, self._path
-
-    @staticmethod
-    def _draw_pose(img, arena, pose, colour, length=60.0):
-        x, y, th = pose[:3]
-        a, b = arena.to_image([(x, y), (x + length * np.cos(th), y + length * np.sin(th))])
-        cv2.circle(img, _pt(a), 6, colour, -1)
-        cv2.arrowedLine(img, _pt(a), _pt(b), colour, 3, tipLength=0.3)
 
     def _draw_overlay(self, img):
         """FSM and filter state, on the camera image (full resolution)."""

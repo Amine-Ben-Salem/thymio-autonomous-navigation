@@ -40,6 +40,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from src.filtering import PoseTracker, load_calibration  # noqa: E402
 from src.filtering.ekf import DEFAULT_CAMERA_STD  # noqa: E402
 from src.filtering.odometry import wrap_angle  # noqa: E402
+from src.live_view import GREEN, ORANGE, WHITE, draw_estimate, draw_pose  # noqa: E402
 from src.vision import Vision, config  # noqa: E402
 from src.vision.camera import Camera  # noqa: E402
 from src.vision.draw import draw  # noqa: E402
@@ -47,29 +48,9 @@ from src.vision.draw import draw  # noqa: E402
 SPEED, TURN = 100, 60            # Thymio units
 KEYS = {ord("w"): (SPEED, SPEED), ord("s"): (-SPEED, -SPEED), ord("a"): (-TURN, TURN),
         ord("d"): (TURN, -TURN), ord("x"): (0, 0), ord(" "): (0, 0)}
-GREEN, ORANGE, WHITE = (0, 200, 0), (0, 140, 255), (255, 255, 255)
 LOG_FIELDS = ["t", "speed_left", "speed_right", "target_left", "target_right", "camera_hidden",
               "cam_x", "cam_y", "cam_theta", "cam_t_capture", "est_x", "est_y", "est_theta",
               "std_x", "std_y", "std_theta", "event", "camera_age"]
-
-
-def ellipse_points(mean_xy, cov_xy, n_sigma=2.0, n=48):
-    """Points (mm) of the n-sigma ellipse of a 2x2 covariance."""
-    vals, vecs = np.linalg.eigh(cov_xy)
-    a = np.linspace(0, 2 * np.pi, n)
-    circle = np.stack([np.cos(a), np.sin(a)])
-    return (vecs @ (n_sigma * np.sqrt(np.clip(vals, 0, None))[:, None] * circle)).T + np.asarray(mean_xy)
-
-
-def _pt(p):
-    return tuple(int(round(v)) for v in p)
-
-
-def draw_pose(img, arena, pose, colour, length=60.0):
-    x, y, th = pose
-    a, b = arena.to_image([(x, y), (x + length * np.cos(th), y + length * np.sin(th))])
-    cv2.circle(img, _pt(a), 6, colour, -1)
-    cv2.arrowedLine(img, _pt(a), _pt(b), colour, 3, tipLength=0.3)
 
 
 def overlay(img, arena, tracker, cam_pose, hidden, trail):
@@ -80,9 +61,7 @@ def overlay(img, arena, tracker, cam_pose, hidden, trail):
         if cam_pose is not None:
             draw_pose(img, arena, cam_pose, GREEN)
         if tracker.initialized:
-            pts = ellipse_points(tracker.pose[:2], tracker.P[:2, :2])
-            cv2.polylines(img, [np.round(arena.to_image(pts)).astype(np.int32)], True, ORANGE, 2)
-            draw_pose(img, arena, tracker.pose, ORANGE)
+            draw_estimate(img, arena, tracker.pose, tracker.P)
 
     lines = ["CAMERA HIDDEN FROM THE FILTER (h)" if hidden else "camera used by the filter (h to hide)"]
     if tracker.initialized:
