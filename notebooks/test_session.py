@@ -170,13 +170,12 @@ def test_buttons_offered_by_phase():
     view = LiveView(Camera(Robot(World([]), START)), show=False)
     view.phase = "running"
     view.push("map")
-    view.push("keep")
-    assert view.poll_action() is None and view.keep_obstacles        # not offered while running
+    assert view.poll_action() is None                                 # not offered while running
     view.push("stop")
     assert view.poll_action() == "stop"
     view.phase = "done"
-    view.push("keep")
-    assert not view.keep_obstacles                                    # K switches it
+    view._on_key(ord("k"))
+    assert view.poll_action() is None                                 # K does nothing (switch removed)
     view._on_key(ord(" "))
     assert view.poll_action() == "start"                              # Space = Start / Retry
 
