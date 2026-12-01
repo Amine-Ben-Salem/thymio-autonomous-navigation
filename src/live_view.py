@@ -1,5 +1,6 @@
 """Live window of main.py: camera image with the map, the visibility graph, the path and the poses, a status
-bar on top and the buttons of the session at the bottom (mouse or keyboard).
+bar on top, the buttons of the session at the bottom (mouse or keyboard), and on the right the panel of the
+filter (src/filter_panel.py: map seen from above, filter pose and its uncertainty, odometry alone).
 
     view = LiveView(vision)
     view_task = asyncio.create_task(view.run())   # refreshes the window while main() waits or works
@@ -21,6 +22,7 @@ What is drawn on the camera image:
   placed. During a trial, the FSM's own path is drawn, with the graph it was planned on;
 - the camera pose (green) and the filter pose with its 2-sigma ellipse (orange);
 - the state of the FSM and of the filter.
+The panel of the filter shows the last trial until the next one starts.
 """
 
 import asyncio
@@ -30,13 +32,14 @@ from collections import deque
 import cv2
 import numpy as np
 
+from .filter_panel import FilterPanel, _pt, draw_estimate, draw_pose
 from .global_navigation import global_path_find
 from .vision import Map, grow_obstacles, visibility_graph
 from .vision.draw import draw
 
 # Colours (BGR, as OpenCV)
 # - on the camera image: camera pose, filter pose, visibility graph, text
-GREEN, ORANGE, GREY, WHITE, BLACK = (0, 200, 0), (0, 140, 255), (190, 190, 190), (255, 255, 255), (0, 0, 0)
+GREEN, GREY, WHITE, BLACK = (0, 200, 0), (190, 190, 190), (255, 255, 255), (0, 0, 0)   # filter: filter_panel.ORANGE
 # - on the bars: background, text, disabled button, enabled button, secondary text, text of the phase label
 BAR_BG, BAR_FG, DIM, ACCENT = (40, 40, 40), (235, 235, 235), (110, 110, 110), (255, 170, 60)
 SOFT, LABEL_FG = (200, 200, 200), (20, 20, 20)
@@ -58,33 +61,7 @@ PHASE_LABEL = {"connecting": ("Connecting", DIM), "map": ("Build the map", ACCEN
                "place": ("Ready", GOOD), "running": ("Running", GOOD),
                "done": ("Stopped", ACCENT)}
 TOP_H, BOTTOM_H = 44, 76       # heights of the status bar and of the button bar, window pixels
-
-
-def _pt(p):
-    return tuple(int(round(v)) for v in p)
-
-
-def ellipse_points(mean_xy, cov_xy, n_sigma=2.0, n=48):
-    """Points (mm) of the n-sigma ellipse of a 2x2 covariance."""
-    vals, vecs = np.linalg.eigh(cov_xy)
-    a = np.linspace(0, 2 * np.pi, n)
-    circle = np.stack([np.cos(a), np.sin(a)])
-    return (vecs @ (n_sigma * np.sqrt(np.clip(vals, 0, None))[:, None] * circle)).T + np.asarray(mean_xy)
-
-
-def draw_pose(img, arena, pose, colour, length=60.0):
-    """A pose (x, y, theta) in mm on the camera image: a dot and an arrow along the heading."""
-    x, y, th = pose[:3]
-    a, b = arena.to_image([(x, y), (x + length * np.cos(th), y + length * np.sin(th))])
-    cv2.circle(img, _pt(a), 6, colour, -1)
-    cv2.arrowedLine(img, _pt(a), _pt(b), colour, 3, tipLength=0.3)
-
-
-def draw_estimate(img, arena, pose, cov, colour=ORANGE):
-    """The filter pose with the 2-sigma ellipse of its position."""
-    pts = ellipse_points(pose[:2], cov[:2, :2])
-    cv2.polylines(img, [np.round(arena.to_image(pts)).astype(np.int32)], True, colour, 2)
-    draw_pose(img, arena, pose, colour)
+PANEL_W = 440                  # width of the panel of the filter, window pixels
 
 
 def _text(img, text, org, scale=0.55, colour=BAR_FG, thick=1):
@@ -93,7 +70,8 @@ def _text(img, text, org, scale=0.55, colour=BAR_FG, thick=1):
 
 class LiveView:
     def __init__(self, vision, window="G17 robot", scale=0.6, planner="A*", period=0.1, preview_period=0.5,
-                 show=True):
+                 show=True, panel=True):
+        """panel: draw the panel of the filter on the right of the camera image."""
         self.vision, self.window, self.scale, self.planner = vision, window, scale, planner
         self.period, self.preview_period, self.show = period, preview_period, show
         self.world_map = None        # vision.build_map()
@@ -117,6 +95,7 @@ class LiveView:
         self._actions = deque()
         self._buttons = []           # (action, x0, y0, x1, y1) in window pixels, for the mouse
         self.last_image = None       # last image shown (tests, screenshots)
+        self.panel = FilterPanel() if panel else None
         if show:
             cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)
             cv2.setMouseCallback(window, self._on_mouse)
@@ -134,6 +113,8 @@ class LiveView:
         self.fsm, self.trial, self.trial_info = fsm, number, ""
         self.phase, self.message = "running", ""
         self._t_trial = time.monotonic()
+        if self.panel is not None:
+            self.panel.clear()                   # the previous trial stays on the panel until now
 
     def end_trial(self, summary):
         self.trial_info = summary
@@ -147,6 +128,8 @@ class LiveView:
             self.camera_pose = camera_pose
         if self.fsm is not None:                 # the obstacles the FSM plans around
             self.grown = self.fsm.grown_obstacles
+        if self.panel is not None:
+            self.panel.record(tracker)
 
     # ------------------------------------------------------------------ actions (buttons, keys)
     def allowed(self, action):
@@ -286,11 +269,15 @@ class LiveView:
             cv2.putText(img, text, (20, y), FONT, 0.9, WHITE, 2)
 
     def _compose(self, scene):
-        """Status bar + scene + buttons and instruction, at the window resolution (sharp text)."""
+        """Status bar + scene and panel of the filter + buttons and instruction, at the window resolution
+        (sharp text)."""
         h, w = scene.shape[:2]
-        img = np.zeros((TOP_H + h + BOTTOM_H, w, 3), np.uint8)
+        pw = PANEL_W if self.panel is not None else 0
+        img = np.zeros((TOP_H + h + BOTTOM_H, w + pw, 3), np.uint8)
         img[:TOP_H], img[TOP_H + h:] = BAR_BG, BAR_BG
-        img[TOP_H:TOP_H + h] = scene
+        img[TOP_H:TOP_H + h, :w] = scene
+        if self.panel is not None:
+            img[TOP_H:TOP_H + h, w:] = self.panel.draw(pw, h, self.world_map, self.grown, self._path)
         self._draw_status_bar(img)
         self._draw_buttons(img, TOP_H + h)
         return img
