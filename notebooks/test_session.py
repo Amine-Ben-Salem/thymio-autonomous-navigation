@@ -55,6 +55,9 @@ class Robot(FakeThymio):
         await super().sleep(duration)
         await asyncio.sleep(0)
 
+    def disconnect(self):                         # also the client: main.py closes it at the end
+        pass
+
 
 class Camera:
     """Sees the simulated robot exactly; the map has no black obstacle."""
