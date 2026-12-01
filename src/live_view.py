@@ -34,8 +34,14 @@ from .global_navigation import global_path_find
 from .vision import Map, grow_obstacles, visibility_graph
 from .vision.draw import draw
 
-GREEN, ORANGE, GREY, WHITE = (0, 200, 0), (0, 140, 255), (190, 190, 190), (255, 255, 255)
+# Colours (BGR, as OpenCV)
+# - on the camera image: camera pose, filter pose, visibility graph, text
+GREEN, ORANGE, GREY, WHITE, BLACK = (0, 200, 0), (0, 140, 255), (190, 190, 190), (255, 255, 255), (0, 0, 0)
+# - on the bars: background, text, disabled button, enabled button, secondary text, text of the phase label
 BAR_BG, BAR_FG, DIM, ACCENT = (40, 40, 40), (235, 235, 235), (110, 110, 110), (255, 170, 60)
+SOFT, LABEL_FG = (200, 200, 200), (20, 20, 20)
+GOOD, BAD = (90, 200, 90), (80, 80, 230)       # phase label: ready / running / goal reached, error
+FONT = cv2.FONT_HERSHEY_SIMPLEX
 
 # (action, label, key shown, keys)
 BUTTONS = [("map", "Build map", "M", (ord("m"),)),
@@ -49,9 +55,9 @@ PHASES = {"connecting": {"quit"},
           "running": {"stop", "quit"},
           "done": {"map", "start", "quit"}}
 PHASE_LABEL = {"connecting": ("Connecting", DIM), "map": ("Build the map", ACCENT),
-               "place": ("Ready", (90, 200, 90)), "running": ("Running", (90, 200, 90)),
+               "place": ("Ready", GOOD), "running": ("Running", GOOD),
                "done": ("Stopped", ACCENT)}
-TOP_H, BOTTOM_H = 44, 76
+TOP_H, BOTTOM_H = 44, 76       # heights of the status bar and of the button bar, window pixels
 
 
 def _pt(p):
@@ -66,8 +72,23 @@ def ellipse_points(mean_xy, cov_xy, n_sigma=2.0, n=48):
     return (vecs @ (n_sigma * np.sqrt(np.clip(vals, 0, None))[:, None] * circle)).T + np.asarray(mean_xy)
 
 
+def draw_pose(img, arena, pose, colour, length=60.0):
+    """A pose (x, y, theta) in mm on the camera image: a dot and an arrow along the heading."""
+    x, y, th = pose[:3]
+    a, b = arena.to_image([(x, y), (x + length * np.cos(th), y + length * np.sin(th))])
+    cv2.circle(img, _pt(a), 6, colour, -1)
+    cv2.arrowedLine(img, _pt(a), _pt(b), colour, 3, tipLength=0.3)
+
+
+def draw_estimate(img, arena, pose, cov, colour=ORANGE):
+    """The filter pose with the 2-sigma ellipse of its position."""
+    pts = ellipse_points(pose[:2], cov[:2, :2])
+    cv2.polylines(img, [np.round(arena.to_image(pts)).astype(np.int32)], True, colour, 2)
+    draw_pose(img, arena, pose, colour)
+
+
 def _text(img, text, org, scale=0.55, colour=BAR_FG, thick=1):
-    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, colour, thick, cv2.LINE_AA)
+    cv2.putText(img, text, org, FONT, scale, colour, thick, cv2.LINE_AA)
 
 
 class LiveView:
@@ -209,11 +230,9 @@ class LiveView:
         img = draw(base, self.vision, None, self.world_map, self.grown, path)
         if arena is not None:
             if self.camera_pose is not None:
-                self._draw_pose(img, arena, self.camera_pose, GREEN)
+                draw_pose(img, arena, self.camera_pose, GREEN)
             if self.tracker is not None and self.tracker.initialized:
-                pts = ellipse_points(self.tracker.pose[:2], self.tracker.P[:2, :2])
-                cv2.polylines(img, [np.round(arena.to_image(pts)).astype(np.int32)], True, ORANGE, 2)
-                self._draw_pose(img, arena, self.tracker.pose, ORANGE)
+                draw_estimate(img, arena, self.tracker.pose, self.tracker.P)
         self._draw_overlay(img)
         return img
 
@@ -241,13 +260,6 @@ class LiveView:
                 self._segments = self._path = None
         return self._segments, self._path
 
-    @staticmethod
-    def _draw_pose(img, arena, pose, colour, length=60.0):
-        x, y, th = pose[:3]
-        a, b = arena.to_image([(x, y), (x + length * np.cos(th), y + length * np.sin(th))])
-        cv2.circle(img, _pt(a), 6, colour, -1)
-        cv2.arrowedLine(img, _pt(a), _pt(b), colour, 3, tipLength=0.3)
-
     def _draw_overlay(self, img):
         """FSM and filter state, on the camera image (full resolution)."""
         lines = []
@@ -268,53 +280,63 @@ class LiveView:
             lines.append(f"filter: {self.tracker.last_event}  sigma {s[0]:.0f} / {s[1]:.0f} mm, "
                          f"{np.degrees(s[2]):.1f} deg")
         h = img.shape[0]
-        for k, text in enumerate(reversed(lines)):
+        for k, text in enumerate(reversed(lines)):        # white on a black outline: readable on any image
             y = h - 25 - 38 * k
-            cv2.putText(img, text, (20, y), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 0), 4)
-            cv2.putText(img, text, (20, y), cv2.FONT_HERSHEY_SIMPLEX, 0.9, WHITE, 2)
+            cv2.putText(img, text, (20, y), FONT, 0.9, BLACK, 4)
+            cv2.putText(img, text, (20, y), FONT, 0.9, WHITE, 2)
 
     def _compose(self, scene):
-        """Status bar + scene + buttons, at the window resolution (sharp text)."""
+        """Status bar + scene + buttons and instruction, at the window resolution (sharp text)."""
         h, w = scene.shape[:2]
         img = np.zeros((TOP_H + h + BOTTOM_H, w, 3), np.uint8)
         img[:TOP_H], img[TOP_H + h:] = BAR_BG, BAR_BG
         img[TOP_H:TOP_H + h] = scene
-        # --- status bar
+        self._draw_status_bar(img)
+        self._draw_buttons(img, TOP_H + h)
+        return img
+
+    def _phase_label(self):
+        """(text, colour) of the coloured label on the left of the status bar."""
         label, colour = PHASE_LABEL.get(self.phase, (self.phase, DIM))
         if self.phase == "running" and self.cmd is not None and self.cmd.state.name in ("LOCAL", "KIDNAPPING"):
             label = f"Running: {self.cmd.state.name.lower()}"
         if self.phase == "done" and self.trial_info.startswith("goal"):
-            label, colour = "Goal reached", (90, 200, 90)
+            label, colour = "Goal reached", GOOD
         elif self.phase == "done" and self.trial_info.startswith("error"):
-            label, colour = "Error", (80, 80, 230)
-        (tw, _), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
+            label, colour = "Error", BAD
+        return label, colour
+
+    def _draw_status_bar(self, img):
+        """Top bar: phase label, trial number and time (or summary), camera and Thymio status."""
+        w = img.shape[1]
+        label, colour = self._phase_label()
+        (tw, _), _ = cv2.getTextSize(label, FONT, 0.6, 2)
         cv2.rectangle(img, (10, 9), (26 + tw, TOP_H - 9), colour, -1)
-        _text(img, label, (18, TOP_H - 16), 0.6, (20, 20, 20), 2)
-        x = 40 + tw
+        _text(img, label, (18, TOP_H - 16), 0.6, LABEL_FG, 2)
         if self.trial:
             info = self.trial_info
             if self.phase == "running" and self._t_trial is not None:
                 info = f"{time.monotonic() - self._t_trial:.0f} s"
-            _text(img, f"Trial {self.trial}" + (f"  -  {info}" if info else ""), (x, TOP_H - 16))
+            _text(img, f"Trial {self.trial}" + (f"  -  {info}" if info else ""), (40 + tw, TOP_H - 16))
         cam = "camera ok" if getattr(self.vision, "arena", None) is not None else "camera: no arena"
         right = f"{cam}  |  {self.robot_status}"
-        (rw, _), _ = cv2.getTextSize(right, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
-        _text(img, right, (w - rw - 12, TOP_H - 17), 0.5, (200, 200, 200))
-        # --- buttons
+        (rw, _), _ = cv2.getTextSize(right, FONT, 0.5, 1)
+        _text(img, right, (w - rw - 12, TOP_H - 17), 0.5, SOFT)
+
+    def _draw_buttons(self, img, top):
+        """Bottom bar from row `top`: the buttons (remembered for the mouse) and the instruction."""
         self._buttons = []
-        y0, y1 = TOP_H + h + 10, TOP_H + h + 44
+        y0, y1 = top + 10, top + 44
         bx = 12
         for action, name, key, _ in BUTTONS:
             if action == "start" and self.trial:
                 name = "Retry"
             text = f"{name}  {key}"
-            (bw, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
+            (bw, _), _ = cv2.getTextSize(text, FONT, 0.55, 1)
             on = self.allowed(action)
-            cv2.rectangle(img, (bx, y0), (bx + bw + 24, y1), ACCENT if on else DIM, 1 if not on else 2)
+            cv2.rectangle(img, (bx, y0), (bx + bw + 24, y1), ACCENT if on else DIM, 2 if on else 1)
             _text(img, text, (bx + 12, y1 - 11), 0.55, BAR_FG if on else DIM)
             self._buttons.append((action, bx, y0, bx + bw + 24, y1))
             bx += bw + 36
-        # --- instruction
         if self.message:
-            _text(img, self.message, (12, TOP_H + h + BOTTOM_H - 10), 0.5, (200, 200, 200))
-        return img
+            _text(img, self.message, (12, top + BOTTOM_H - 10), 0.5, SOFT)
