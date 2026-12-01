@@ -13,7 +13,7 @@ from typing import Optional, Sequence
 
 import numpy as np
 
-from .odometry import Calibration, wheel_speeds_mm_s, wrap_angle
+from .odometry import Calibration, motion_increment, move_pose, wrap_angle
 
 # Standard deviation of the camera pose. Placeholder until it is measured with the real camera
 # (spread of the pose given by vision while the robot is still).
@@ -58,16 +58,11 @@ class PoseEKF:
 
     def predict(self, left_raw: float, right_raw: float, dt: float):
         """Prediction step with the measured wheel speeds (Thymio units) over dt seconds."""
-        left, right = wheel_speeds_mm_s(left_raw, right_raw, self.calib)
-        distance = (left + right) / 2 * dt                      # mm
-        rotation = (right - left) / self.calib.wheelbase_mm * dt  # rad
-        theta = self.x[2]
-        c, s = np.cos(theta), np.sin(theta)
+        distance, rotation = motion_increment(left_raw, right_raw, dt, self.calib)   # mm, rad
+        c, s = np.cos(self.x[2]), np.sin(self.x[2])            # heading before the motion
 
-        # Motion model (same as odometry_step)
-        self.x = np.array([self.x[0] + distance * c,
-                           self.x[1] + distance * s,
-                           wrap_angle(theta + rotation)])
+        # Motion model (the one of the odometry)
+        self.x = move_pose(self.x, distance, rotation)
 
         # Jacobian of the motion with respect to the state
         F = np.array([[1.0, 0.0, -distance * s],

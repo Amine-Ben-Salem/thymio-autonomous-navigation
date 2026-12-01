@@ -75,15 +75,28 @@ def wheel_speeds_mm_s(left_raw, right_raw, calib: Calibration):
     return left, right
 
 
+def motion_increment(left_raw, right_raw, dt, calib: Calibration):
+    """Distance travelled [mm] and angle turned [rad] during dt seconds, from the measured wheel speeds
+    (Thymio units). Differential drive: the robot moves by the mean of the two wheels and turns by their
+    difference divided by the wheelbase."""
+    left, right = wheel_speeds_mm_s(left_raw, right_raw, calib)
+    distance = (left + right) / 2 * dt
+    rotation = (right - left) / calib.wheelbase_mm * dt
+    return distance, rotation
+
+
+def move_pose(pose, distance, rotation):
+    """Motion model: the pose (x, y, theta) after driving `distance` along its heading, then turning by
+    `rotation`."""
+    x, y, theta = pose
+    return np.array([x + distance * np.cos(theta),
+                     y + distance * np.sin(theta),
+                     wrap_angle(theta + rotation)])
+
+
 def odometry_step(pose, left_raw, right_raw, dt, calib: Calibration):
     """Move a pose (x, y, theta) by the measured wheel speeds during dt seconds.
 
     dt must be the measured time since the previous sample: the sampling of the Thymio is irregular.
     """
-    x, y, theta = pose
-    left, right = wheel_speeds_mm_s(left_raw, right_raw, calib)
-    distance = (left + right) / 2 * dt
-    rotation = (right - left) / calib.wheelbase_mm * dt
-    return np.array([x + distance * np.cos(theta),
-                     y + distance * np.sin(theta),
-                     wrap_angle(theta + rotation)])
+    return move_pose(pose, *motion_increment(left_raw, right_raw, dt, calib))
