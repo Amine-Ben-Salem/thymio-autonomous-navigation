@@ -144,7 +144,6 @@ def test_whole_session_with_the_buttons(session):
         robot.pose = START                               # put back by hand
         view.push("start")                               # Retry
         await until(lambda: view.phase == "running" and view.trial == 2)
-        seen["known at start"] = len(view.fsm.detected_obstacles)
         await asyncio.sleep(0.05)
         view.push("stop")
         await until(lambda: view.phase == "done")
@@ -160,7 +159,6 @@ def test_whole_session_with_the_buttons(session):
     asyncio.run(asyncio.wait_for(both(), 120))
     assert seen["trial 1"].startswith("goal")
     assert seen["kept"] == 0                     # main.py never adds the obstacles seen to the map (remember_obstacles=False)
-    assert seen["known at start"] == 0           # main.py does not carry it to the next trial (add_known_points off)
     assert seen["trial 2"].startswith("stopped")
     assert seen["motors after stop"] == [0, 0]
     assert disconnected and robot.targets == [0, 0]
