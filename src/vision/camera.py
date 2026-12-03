@@ -1,4 +1,5 @@
-"""Camera capture in a background thread.
+"""Image sources for Vision: the camera, captured in a background thread, and StaticSource
+(images you choose: photos, synthetic tests). Both give latest() -> (frame, frame_id, t).
 
 Why a thread: cv2.VideoCapture queues frames. If the main loop reads at 10 Hz
 from a 30 fps camera, read() returns frames that are several hundred ms old.
@@ -125,3 +126,18 @@ def list_cameras(max_index=5):
                 found.append((i, f.shape[1], f.shape[0]))
         cap.release()
     return found
+
+
+class StaticSource:
+    """Feeds images you choose (photos, synthetic tests) instead of the camera.
+    Each call to set() counts as a new frame."""
+
+    def __init__(self, frame=None):
+        self.frame, self.frame_id = frame, (0 if frame is not None else -1)
+        self.t = time.monotonic()
+
+    def set(self, frame):
+        self.frame, self.frame_id, self.t = frame, self.frame_id + 1, time.monotonic()
+
+    def latest(self):
+        return self.frame, self.frame_id, self.t

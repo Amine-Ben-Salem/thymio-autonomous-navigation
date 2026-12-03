@@ -49,7 +49,7 @@ Camera: AUKEY Stream Series PC-W1, 1920 × 1080 MJPG at 30 fps, fixed focus 0.5�
 Opening (`camera.py`): on Windows the default back-end (Media Foundation) took tens of seconds to open the webcam, and every change of resolution afterwards could restart it (main.py took 1-3 min to start). The size and MJPG are now given at the opening, with `OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS=0`; `camera.open_time_s` gives the time, and `python notebooks/webcam_check.py --camera N` compares the back-ends (`CAMERA_BACKEND`, `CAMERA_MJPG` in `config.py`).
 
 ## Files
-`config.py` settings · `camera.py` capture thread · `markers.py` ArUco detection · `geometry.py` pixel → mm, height correction, marker pose · `map_builder.py` obstacle map · `graph.py` grown obstacles + visibility graph · `vision.py` public API + `MockVision` · `draw.py` debug overlay · `synthetic.py` synthetic test images.
+`config.py` settings · `camera.py` capture thread + `StaticSource` (images you choose) · `markers.py` ArUco detection · `geometry.py` pixel → mm, height correction, marker pose · `map_builder.py` obstacle map · `graph.py` grown obstacles + visibility graph · `vision.py` public API (`Vision`) · `mock.py` `MockVision` · `draw.py` debug overlay · `synthetic.py` synthetic test images.
 
 Needs `opencv-contrib-python` ≥ 4.7 (`pip install -r requirements.txt`).
 
