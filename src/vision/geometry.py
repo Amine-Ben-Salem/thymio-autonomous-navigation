@@ -138,7 +138,7 @@ def marker_pose(frame: ArenaFrame, corners_px, height_mm, size_mm):
     size_err = np.max(np.abs(sides / size_mm - 1.0))
     square_err = abs(diags[0] - diags[1]) / diags.mean()
     ok = size_err <= config.SIZE_TOLERANCE and square_err <= config.SQUARENESS_TOLERANCE
-    info = {"sides_mm": sides, "size_err": size_err, "square_err": square_err}
+    info = {"size_err": size_err, "square_err": square_err}
     return centre[0], centre[1], theta, ok, info
 
 

@@ -1,6 +1,6 @@
 """Static obstacle map, built ONCE from one frame (robot and goal off the arena).
 
-Pipeline (to be shown step by step in a demo notebook for the report):
+Pipeline:
   1. warp the image to a top view of the arena, 1 px = 1 / MAP_PX_PER_MM mm;
   2. grayscale: obstacles are black and the paper is white, so they differ in
      brightness, not in hue. Colour is not needed.
@@ -25,11 +25,11 @@ Obstacles are returned as raw hulls, not grown by the robot size: graph.py
 grows them when it builds the visibility graph for global navigation.
 """
 
+import json
 from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
-import json
 
 from . import config
 from .geometry import ArenaFrame, corner_marker_world, signed_area
@@ -128,6 +128,7 @@ def build_map(frame_bgr, arena: ArenaFrame, detections=None):
 
 
 def save_map(path, world_map, goal):
+    """Write the map and the goal to a JSON file (main.py: one next to each trial log)."""
     data = {
         "width_mm": float(world_map.width_mm),
         "height_mm": float(world_map.height_mm),
@@ -143,6 +144,7 @@ def save_map(path, world_map, goal):
 
 
 def load_map(path):
+    """Read a file of save_map: returns (Map, goal). The debug images are not saved."""
     with open(path) as fp:
         data = json.load(fp)
 
