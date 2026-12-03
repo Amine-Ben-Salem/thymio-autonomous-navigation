@@ -11,29 +11,14 @@ Conventions shared with the rest of the project:
 import numpy as np
 
 # --------------------------------------------------------------------------- arena
-# 6 A3 sheets (297 x 420 mm), PORTRAIT, taped in 3 columns x 2 rows: paper 891 x 840 mm,
-# nearly square (x along the 3 sheets, i.e. from marker 0 to marker 1). Before (until
-# 23 Nov): landscape, 3 x 2, paper 1260 x 594 mm.
+# 6 A3 sheets (297 x 420 mm), portrait, taped in 3 columns x 2 rows: paper 891 x 840 mm
+# (x along the 3 sheets, from marker 0 to marker 1).
 # The arena is the rectangle between the OUTER corners of the 4 corner markers. These
 # sit PAPER_MARGIN_MM in from the paper corners: ArUco needs a white border all round
-# the black square, so a marker must not touch the table. Once the sheets are taped,
-# measure the outer-corner distances with a tape (overlaps change them) and update.
-#
-# Printed size. docs/markers_A4.pdf draws the markers at the *_DRAWN_MM sizes below, but
-# our sheet came out of the printer at 96 % (its 100 mm scale bar measures 96 mm) and was
-# not reprinted, so every printed length is PRINT_SCALE x the drawn one. The vision uses
-# the printed sizes (*_MM = PRINT_SCALE x *_DRAWN_MM). After a reprint at 100 %: set 1.0.
-PRINT_SCALE = 0.96
-PAPER_MARGIN_DRAWN_MM = 10.0
-CORNER_SIZE_DRAWN_MM = 40.0
-ROBOT_SIZE_DRAWN_MM = 50.0   # a bit larger: the heading comes from this marker alone
-GOAL_SIZE_DRAWN_MM = 40.0
-
-PAPER_MARGIN_MM = PRINT_SCALE * PAPER_MARGIN_DRAWN_MM   # 9.6 mm
-SHEETS_X, SHEETS_Y = 3, 2                      # sheets along x and along y
-SHEET_X_MM, SHEET_Y_MM = 297.0, 420.0          # one A3 sheet, portrait: short edge along x
-ARENA_W_MM = SHEETS_X * SHEET_X_MM - 2 * PAPER_MARGIN_MM   # 871.8 mm -> x
-ARENA_H_MM = SHEETS_Y * SHEET_Y_MM - 2 * PAPER_MARGIN_MM   # 820.8 mm -> y
+# the black square, so a marker must not touch the table.
+PAPER_MARGIN_MM = 9.6        # white border of the corner pieces, measured
+ARENA_W_MM = 871.8           # x: 3 x 297 - 2 x 9.6
+ARENA_H_MM = 820.8           # y: 2 x 420 - 2 x 9.6
 # Full A0-sized arena with the same markers (config.use_a0()): outer-corner distances.
 A0_W_MM, A0_H_MM = 1189.0, 841.0
 
@@ -57,11 +42,11 @@ CORNER_IDS = _corners(ARENA_W_MM, ARENA_H_MM)
 ROBOT_ID = 4
 GOAL_ID = 5
 
-# Side of the black square AS PRINTED (see PRINT_SCALE; check one with a ruler).
+# Side of the black square, measured with a ruler on our markers (measure again after a reprint).
 # At ~1 m the camera sees ~1.4 px/mm, so a 38 mm marker is ~54 px (~9 px per cell).
-CORNER_SIZE_MM = PRINT_SCALE * CORNER_SIZE_DRAWN_MM   # 38.4 mm
-ROBOT_SIZE_MM = PRINT_SCALE * ROBOT_SIZE_DRAWN_MM     # 48.0 mm
-GOAL_SIZE_MM = PRINT_SCALE * GOAL_SIZE_DRAWN_MM       # 38.4 mm
+CORNER_SIZE_MM = 38.4
+ROBOT_SIZE_MM = 48.0         # a bit larger: the heading comes from this marker alone
+GOAL_SIZE_MM = 38.4
 
 # Height of the marker surface above the paper (measure on the real robot).
 ROBOT_MARKER_HEIGHT_MM = 60.0

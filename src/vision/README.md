@@ -23,7 +23,7 @@ path, explored, n_ops = global_path_find(segments, S, G, "Dijkstra")
 
 ## Conventions
 - mm and rad; `theta` in (−π, π], 0 along +x, positive counter-clockwise.
-- Arena = 6 A3 sheets, **portrait**, taped 3 columns × 2 rows (paper 891 × 840 mm, nearly square; x along the 3 sheets, from marker 0 to marker 1). Its corners are the **outer corners** of the 4 corner markers' black squares, 9.6 mm in from the paper corners (the 10 mm border printed at 96 %, see below), so the arena is 871.8 × 820.8 mm (measure it once taped and update `ARENA_W_MM`, `ARENA_H_MM`; layout in `SHEETS_X/Y`, `SHEET_X/Y_MM`).
+- Arena = 6 A3 sheets, **portrait**, taped 3 columns × 2 rows (paper 891 × 840 mm, nearly square; x along the 3 sheets, from marker 0 to marker 1). Its corners are the **outer corners** of the 4 corner markers' black squares, 9.6 mm in from the paper corners, so the arena is 871.8 × 820.8 mm (`ARENA_W_MM`, `ARENA_H_MM`).
 - Origin = bottom-left arena corner (outer corner of marker 0); x along the long edge, y along the short edge, y up.
 - `pose` is the midpoint between the wheels.
 - `world_map.obstacles`: list of `(N, 2)` arrays, convex hull vertices in mm, counter-clockwise, **not inflated**.
@@ -40,17 +40,15 @@ path, explored, n_ops = global_path_find(segments, S, G, "Dijkstra")
 `get_goal()` keeps the last seen goal when it is hidden (e.g. the robot is on top of it).
 
 ## Markers
-`docs/markers_A4.pdf` (made by `notebooks/make_markers.py` with matplotlib): all 6 on one A4 page. Print at 100 %, check the 100 mm scale bar.
+`docs/markers_A4.pdf` (made by `notebooks/make_markers.py` with matplotlib): all 6 on one A4 page. The vision uses the sizes measured with a ruler on our markers (table below, `*_SIZE_MM` in `config.py`); measure them again after a reprint.
 
-**Our sheet was printed at 96 %** (the scale bar measures 96 mm) and kept: `config.PRINT_SCALE = 0.96`, and the vision uses the printed sizes `*_SIZE_MM = PRINT_SCALE × *_SIZE_DRAWN_MM` (table below). The PDF still draws the 100 % design. After a reprint at 100 %, set `PRINT_SCALE = 1.0`.
+Corner markers: cut **exactly** on the solid line (piece of 57.6 mm = 38.4 mm marker + 9.6 mm white border), put any corner of the piece on the matching corner of the paper with its edges along the paper edges. Their rotation does not matter: the outer corner is the one farthest from the arena centre, and the homography is fitted to all 16 corners of the 4 markers.
 
-Corner markers: cut **exactly** on the solid line (drawn 60 mm = 40 mm marker + 10 mm white border; printed 57.6 = 38.4 + 9.6 mm), put any corner of the piece on the matching corner of the paper with its edges along the paper edges. Their rotation does not matter: the outer corner is the one farthest from the arena centre, and the homography is fitted to all 16 corners of the 4 markers.
-
-| ID | Role | Black square, drawn | printed (96 %) |
-|---|---|---|---|
-| 0 / 1 / 2 / 3 | corners BL (origin) / BR / TR / TL, outer corner = arena corner | 40 mm | 38.4 mm |
-| 4 | robot, centred over the wheel axle, top edge to the front | 50 mm | 48.0 mm |
-| 5 | goal, flat on the paper | 40 mm | 38.4 mm |
+| ID | Role | Black square (measured) |
+|---|---|---|
+| 0 / 1 / 2 / 3 | corners BL (origin) / BR / TR / TL, outer corner = arena corner | 38.4 mm |
+| 4 | robot, centred over the wheel axle, top edge to the front | 48.0 mm |
+| 5 | goal, flat on the paper | 38.4 mm |
 
 Camera: AUKEY Stream Series PC-W1, 1920 × 1080 MJPG at 30 fps, fixed focus 0.5–3 m, FOV ≥ 75° on the box (diagonal → `HFOV_DEG = 67.5`, 41° vertical; measure it with `webcam_check.py --fov`). The 840 mm paper depth needs the camera ≥ 1.15 m above the paper: put it at **~1.3 m**, over the middle. A 38.4 mm marker is then ~41 px wide (~7 px per cell).
 

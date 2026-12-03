@@ -6,14 +6,14 @@ All 6 markers on one A4 page, drawn with matplotlib on axes spanning exactly
 0-210 x 0-297, so one unit = one millimetre on the printed page.
 
 Corner markers (IDs 0-3): each is printed on a square piece with a white border
-of exactly config.PAPER_MARGIN_DRAWN_MM. Cut on the solid line and put any corner
-of the piece on a corner of the taped A3 paper, edges along the paper edges: the
-OUTER corner of the black square then sits that margin in from the paper corner,
-which is the arena corner (config.py). The rotation of the piece does not matter.
+of BORDER_MM. Cut on the solid line and put any corner of the piece on a corner
+of the taped A3 paper, edges along the paper edges: the OUTER corner of the black
+square then sits that border in from the paper corner, which is the arena corner
+(src/vision/config.py). The rotation of the piece does not matter.
 
-The page draws the *_DRAWN_MM sizes (the design, at 100 %). What the vision uses
-is the size actually printed, config.*_SIZE_MM = PRINT_SCALE x drawn: if the
-scale bar does not measure 100 mm, set config.PRINT_SCALE, don't change this page.
+The sizes below are the ones drawn on the page. The vision uses the sizes
+measured on the printed markers (config.*_SIZE_MM, PAPER_MARGIN_MM): after
+printing, measure the black squares and the border with a ruler and put them there.
 """
 
 import os
@@ -30,6 +30,8 @@ from src.vision.markers import marker_image  # noqa: E402
 
 PAGE_W, PAGE_H = 210.0, 297.0  # A4, mm
 PT_PER_MM = 72 / 25.4
+# Drawn on the page, mm: black squares and the white border of the corner pieces.
+CORNER_SIZE_MM, ROBOT_SIZE_MM, GOAL_SIZE_MM, BORDER_MM = 40.0, 50.0, 40.0, 10.0
 
 
 def new_page():
@@ -84,7 +86,7 @@ def scale_bar(ax):
 
 def main():
     out = os.path.join(os.path.dirname(__file__), "..", "docs", "markers_A4.pdf")
-    m, s = config.PAPER_MARGIN_DRAWN_MM, config.CORNER_SIZE_DRAWN_MM
+    m, s = BORDER_MM, CORNER_SIZE_MM
     names = {0: "bottom-left (ORIGIN)", 1: "bottom-right", 2: "top-right", 3: "top-left"}
     spots = {0: (55, 238), 1: (155, 238), 2: (155, 162), 3: (55, 162)}
     with PdfPages(out, metadata={"Title": "G17 ArUco markers (DICT_4X4_50)"}) as pdf:
@@ -99,7 +101,7 @@ def main():
             draw_marker(ax, mid, s, *spots[mid], m, f"ID {mid}  -  corner {name}",
                         [f"black square {s:.0f} mm, white border {m:.0f} mm"], exact_cut=True)
 
-        rs, gs = config.ROBOT_SIZE_DRAWN_MM, config.GOAL_SIZE_DRAWN_MM
+        rs, gs = ROBOT_SIZE_MM, GOAL_SIZE_MM
         quiet = rs / 6.0 * 1.2  # white margin of at least one cell, needed by the detector
         draw_marker(ax, config.ROBOT_ID, rs, 55, 62, quiet, f"ID {config.ROBOT_ID}  -  ROBOT",
                     [f"black square {rs:.0f} mm, on a flat rigid card on the Thymio",

@@ -260,12 +260,11 @@ def test_ipad_map_grey_obstacles(ipad):
     assert len(vision_on(img).build_map().obstacles) < len(IPAD_OBS)
 
 
-def test_printed_marker_sizes():
-    """The sheet was printed at PRINT_SCALE: the vision must use the printed sizes, the PDF the drawn ones."""
-    k = config.PRINT_SCALE
-    assert np.isclose(config.CORNER_SIZE_MM, k * config.CORNER_SIZE_DRAWN_MM)
-    assert np.isclose(config.ROBOT_SIZE_MM, k * config.ROBOT_SIZE_DRAWN_MM)
-    assert np.isclose(config.GOAL_SIZE_MM, k * config.GOAL_SIZE_DRAWN_MM)
-    assert np.isclose(config.PAPER_MARGIN_MM, k * config.PAPER_MARGIN_DRAWN_MM)
+def test_measured_values():
+    """The values measured on the set-up: changing one changes every pose and map."""
+    assert (config.CORNER_SIZE_MM, config.ROBOT_SIZE_MM, config.GOAL_SIZE_MM) == (38.4, 48.0, 38.4)
+    assert config.PAPER_MARGIN_MM == 9.6
+    assert (config.ARENA_W_MM, config.ARENA_H_MM) == (871.8, 820.8)
     assert np.isclose(config.ARENA_W_MM, 3 * 297.0 - 2 * config.PAPER_MARGIN_MM)   # 6 A3 portrait, 3 x 2
     assert np.isclose(config.ARENA_H_MM, 2 * 420.0 - 2 * config.PAPER_MARGIN_MM)
+    assert config.ROBOT_MARKER_HEIGHT_MM == 60.0 and config.HFOV_DEG == 66.5
