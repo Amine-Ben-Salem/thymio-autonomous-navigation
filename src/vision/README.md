@@ -61,10 +61,6 @@ Needs `opencv-contrib-python` ≥ 4.7 (`pip install -r requirements.txt`).
 
 Tests: `python -m pytest notebooks/test_vision.py notebooks/test_graph.py -q` · Live viewer: `python notebooks/vision_live.py --list`, then `--camera N` (keys: m map, p path preview, s save frame, q quit).
 
-## Test without printing: iPad arena
-Open `notebooks/ipad_test_arena.html` on an iPad (Safari, landscape, full brightness). It shows the 4 corner markers, a draggable robot and goal, two obstacles, and the **true** robot pose at the bottom. Then run
-`python notebooks/vision_live.py --camera N --ipad W H` with `W H` as printed on the page, and compare the printed pose with the true one. `config.use_ipad_test(W, H)` switches every setting to the small arena (marker sizes, robot marker flat, map parameters); `config.use_default()` switches back. The iPad page follows the same rule: arena corners = outer corners of the corner markers.
-
 ## Another rectangle with the same printed markers
 `python notebooks/vision_live.py --camera N --arena W H` (or `config.use_arena(W, H)`), with `W H` = measured distances between the **outer** corners of markers 0 → 1 and 0 → 3. Only the corner positions change. `config.use_a0()` = an A0-sized arena (1189 × 841 mm), used by `test_graph.py`.
 

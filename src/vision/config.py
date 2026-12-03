@@ -120,39 +120,7 @@ EDGE_MARGIN_MM = 0.0
 ARC_STEP_DEG = 30.0           # grown corners: one tangent edge per 30 deg of arc
 
 
-# =========================================================================== iPad test
-# Everything above is for the real A3 arena. use_ipad_test() switches all the
-# settings to the small arena shown by notebooks/ipad_test_arena.html, so the
-# whole pipeline can be tested without printing anything; use_default() switches back.
-# Lengths on the iPad are "page mm" (1 CSS px = 25.4/132 mm, close to real mm on
-# most iPads). The page and the vision use the same unit, so the comparison holds
-# even if it is not exactly a real mm.
-IPAD_CORNER_SIZE_MM = 24.0
-IPAD_ROBOT_SIZE_MM = 20.0
-IPAD_GOAL_SIZE_MM = 20.0
-
 _DEFAULT_SETTINGS = {k: v for k, v in dict(globals()).items() if k.isupper()}
-
-
-def use_ipad_test(width_mm, height_mm):
-    """Settings for the iPad arena: width/height = distance between the OUTER corners of
-    the corner markers, as printed on the page. The robot marker is flat on the screen."""
-    g = globals()
-    g.update(
-        ARENA_W_MM=float(width_mm), ARENA_H_MM=float(height_mm), PAPER_MARGIN_MM=5.0,
-        CORNER_IDS=_corners(float(width_mm), float(height_mm)),
-        CORNER_SIZE_MM=IPAD_CORNER_SIZE_MM, ROBOT_SIZE_MM=IPAD_ROBOT_SIZE_MM, GOAL_SIZE_MM=IPAD_GOAL_SIZE_MM,
-        ROBOT_MARKER_HEIGHT_MM=0.0, GOAL_MARKER_HEIGHT_MM=0.0, MARKER_TO_AXLE_MM=np.array([0.0, 0.0]),
-        ARENA_MARGIN_MM=5.0, CAMERA_MOVED_MM=2.0,
-        # map building, scaled to obstacles of ~3 cm
-        MAP_PX_PER_MM=4.0, ILLUM_BLUR_MM=61, MORPH_KERNEL_MM=2, MIN_OBSTACLE_AREA_MM2=60.0,
-        # A screen's black, filmed by a camera, is only 35-45 % darker than its white
-        # (reflections, exposure), and a screen has no shadows: allow up to 60 %.
-        MAX_OBSTACLE_RATIO=0.60,
-        SIMPLIFY_MM=0.8, BORDER_IGNORE_MM=2.0, MARKER_MASK_MARGIN_MM=4.0,
-        # graph: a robot the size of the robot marker
-        ROBOT_RADIUS_MM=15.0, SAFETY_MARGIN_MM=3.0,
-    )
 
 
 def use_arena(width_mm, height_mm):
@@ -170,5 +138,5 @@ def use_a0():
 
 
 def use_default():
-    """Back to the settings of this file (the real A3 arena), e.g. after use_ipad_test() or use_arena()."""
+    """Back to the settings of this file (the real A3 arena), e.g. after use_arena()."""
     globals().update({k: (v.copy() if hasattr(v, "copy") else v) for k, v in _DEFAULT_SETTINGS.items()})
