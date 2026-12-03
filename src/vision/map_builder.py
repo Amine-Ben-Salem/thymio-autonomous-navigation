@@ -123,7 +123,8 @@ def build_map(frame_bgr, arena: ArenaFrame, detections=None):
             mm = mm[::-1]
         obstacles.append(mm)
 
-    debug = {"topview": top, "normalised": norm, "binary": binary, "otsu_threshold": otsu_t, "threshold": thresh}
+    debug = {"topview": top, "gray": gray, "background": background, "normalised": norm, "binary": binary,
+             "otsu_threshold": otsu_t, "threshold": thresh}
     return Map(config.ARENA_W_MM, config.ARENA_H_MM, obstacles, debug)
 
 
