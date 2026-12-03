@@ -1,4 +1,4 @@
-"""Live vision viewer (webcam or iPhone via Continuity Camera).
+"""Live vision viewer (webcam).
 
     python notebooks/vision_live.py --list                     # find the camera index
     python notebooks/vision_live.py --camera 1                 # real A3 arena

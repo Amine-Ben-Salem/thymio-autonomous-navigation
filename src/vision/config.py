@@ -41,35 +41,31 @@ ROBOT_ID = 4
 GOAL_ID = 5
 
 # Side of the black square, measured with a ruler on our markers (measure again after a reprint).
-# At ~1 m the camera sees ~1.4 px/mm, so a 38 mm marker is ~54 px (~9 px per cell).
 CORNER_SIZE_MM = 38.4
 ROBOT_SIZE_MM = 48.0         # a bit larger: the heading comes from this marker alone
 GOAL_SIZE_MM = 38.4
 
-# Height of the marker surface above the paper (measure on the real robot).
+# Height of the marker surface above the paper, measured on the robot.
 ROBOT_MARKER_HEIGHT_MM = 60.0
 GOAL_MARKER_HEIGHT_MM = 0.0
 
-# Offset from the robot-marker centre to the wheel-axle midpoint, in the robot
-# frame (forward, left), mm. Measure it (spin on the spot) and update.
+# Offset from the robot-marker centre to the wheel-axle midpoint, in the robot frame
+# (forward, left), mm. Measured from 10 turns on the spot: (-1.3 +- 0.3, +0.7 +- 1.1) mm,
+# below the accuracy of the camera, so it is left at 0 on purpose.
 MARKER_TO_AXLE_MM = np.array([0.0, 0.0])
 
 # --------------------------------------------------------------------------- camera
 CAMERA_INDEX = 1          # AUKEY USB webcam (the laptop's own camera is 0); list them with webcam_check.py --list
 FRAME_W, FRAME_H = 1920, 1080
-# Back-end and format used to open the camera (src/vision/camera.py): "auto" (DirectShow on Windows:
-# 0.6 s instead of 55 s with Media Foundation for the AUKEY, 24 Nov; AVFoundation on a Mac), "msmf",
-# "dshow" or "any". MJPG: most USB webcams give 1080p at 30 fps only
-# in MJPG. `python notebooks/webcam_check.py --camera N` measures each combination (opening time, fps).
+# Back-end used to open the camera: "auto" (DirectShow on Windows, AVFoundation on a Mac), "msmf",
+# "dshow", "avfoundation", "v4l2" or "any". MJPG: most USB webcams give 1080p at 30 fps only in MJPG.
+# Why, and the measurements: camera.py. `python notebooks/webcam_check.py --camera N` compares them.
 CAMERA_BACKEND = "auto"
 CAMERA_MJPG = True
-# Horizontal field of view, used only to estimate the camera position for the
-# height (parallax) correction. AUKEY Stream Series PC-W1 (box: 1920x1080 30 fps MJPEG,
-# fixed focus 0.5-3 m, field of view >= 75 deg). Webcam FOVs are given on the diagonal:
-# tan(h/2) = tan(75/2) * 16 / sqrt(16^2 + 9^2)  ->  h = 67.5 deg horizontal, 41.2 deg
-# vertical. Measured on the set-up (23 Nov, webcam_check.py --fov 1120): camera 1120 mm above
-# the paper (tape), estimated 1099 mm with 67.5 deg -> 66.5 deg, close to the box value.
-# With ~41 deg vertical, the 840 mm paper depth needs the camera >= 1.15 m high: ~1.3 m.
+# Horizontal field of view, used only to estimate the camera position for the height
+# (parallax) correction. Measured on the set-up (webcam_check.py --fov, camera 1120 mm above
+# the paper): 66.5 deg. The box of the AUKEY PC-W1 gives >= 75 deg on the diagonal, i.e.
+# 67.5 deg horizontal.
 HFOV_DEG = 66.5
 
 # --------------------------------------------------------------------------- pose checks
@@ -106,14 +102,12 @@ MARKER_MASK_MARGIN_MM = 12.0  # band erased around the corner markers (also hide
 #   in tight turns with 80 mm; with a margin of 35 (90 mm) they stayed > 30 mm away.
 # - The margin covers the camera error, the path-following error of motion control and
 #   the drift of the filter while the camera does not see the robot (1-2 cm).
-# Before (largest radius): 80 + 15 = 95 mm, i.e. 190 mm needed between two obstacles.
 ROBOT_RADIUS_MM = 55.0
 SAFETY_MARGIN_MM = 25.0
 # Arena edges: the path keeps the wheel-axle midpoint ROBOT_RADIUS_MM + EDGE_MARGIN_MM = 55 mm in from
-# the edges, so the robot may run along the edge but not drive over it. Before (23 Nov, on the robot), only
-# the waypoints had to be inside the arena: next to an obstacle close to the edge, the path ran along
-# the edge and half of the robot was off the arena. No extra margin: an edge is not a collision, and a
-# margin of 10 mm took too much room on the small arena.
+# the edges, so the robot may run along an edge but not drive over it (with only the waypoints inside
+# the arena, a path along the edge left half of the robot off the arena). No extra margin: an edge is
+# not a collision, and a margin of 10 mm took too much room on the small arena.
 EDGE_MARGIN_MM = 0.0
 ARC_STEP_DEG = 30.0           # grown corners: one tangent edge per 30 deg of arc
 

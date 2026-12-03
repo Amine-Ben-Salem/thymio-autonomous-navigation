@@ -77,7 +77,7 @@ def floor_texture(obstacles, corner_turns=(0, 1, 2, 3)):
     return tex
 
 
-def robot_plate(size_mm=110.0):
+def robot_plate(size_mm):
     """Top of the robot: white plate with the robot marker, image 'up' = robot forward."""
     s = TEX_PX_PER_MM
     P = int(round(size_mm * s))
@@ -102,9 +102,7 @@ def render(robot=None, goal=None, obstacles=(), camera_centre=None, yaw_deg=3.0,
            hide_robot_fraction=0.0, corner_turns=(0, 1, 2, 3)):
     """Return a BGR image. robot = (x, y, theta) of the marker centre; goal = (x, y).
     camera_centre: default above the middle of the arena, high enough to see the whole paper with
-    20 % to spare (field of view config.HFOV_DEG), and at least 1.3 m. A fixed 1.3 m was just
-    enough for the 6-A3 arena with 67.5 deg (a corner marker 28 px from the image edge with the
-    default tilt and yaw) and lost a corner marker with the measured 66.5 deg."""
+    20 % to spare (field of view config.HFOV_DEG), and at least 1.3 m."""
     if camera_centre is None:
         tan_h = np.tan(np.radians(config.HFOV_DEG) / 2)
         tan_v = tan_h * size[1] / size[0]
@@ -125,7 +123,7 @@ def render(robot=None, goal=None, obstacles=(), camera_centre=None, yaw_deg=3.0,
     img = cv2.warpPerspective(tex, Hf, (w, h), flags=cv2.INTER_AREA, borderValue=(60, 60, 60))
 
     if robot is not None:
-        plate = robot_plate(size_mm=config.ROBOT_SIZE_MM * 110.0 / 70.0)  # 110 mm on the Thymio
+        plate = robot_plate(size_mm=config.ROBOT_SIZE_MM * 110.0 / 70.0)  # white card around the marker: 75 mm
         if hide_robot_fraction > 0:
             cut = int(plate.shape[0] * hide_robot_fraction)
             plate[:, :cut] = (90, 60, 40)  # a hand over part of the marker
