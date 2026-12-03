@@ -19,8 +19,6 @@ import numpy as np
 PAPER_MARGIN_MM = 9.6        # white border of the corner pieces, measured
 ARENA_W_MM = 871.8           # x: 3 x 297 - 2 x 9.6
 ARENA_H_MM = 820.8           # y: 2 x 420 - 2 x 9.6
-# Full A0-sized arena with the same markers (config.use_a0()): outer-corner distances.
-A0_W_MM, A0_H_MM = 1189.0, 841.0
 
 # --------------------------------------------------------------------------- markers
 ARUCO_DICT = "DICT_4X4_50"
@@ -130,11 +128,6 @@ def use_arena(width_mm, height_mm):
     Use the obstacle map only if the whole rectangle is white paper."""
     w, h = float(width_mm), float(height_mm)
     globals().update(ARENA_W_MM=w, ARENA_H_MM=h, CORNER_IDS=_corners(w, h))
-
-
-def use_a0():
-    """A0-sized arena (1189 x 841 mm between the outer corners) with the same markers."""
-    use_arena(A0_W_MM, A0_H_MM)
 
 
 def use_default():

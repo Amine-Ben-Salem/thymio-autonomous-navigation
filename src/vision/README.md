@@ -62,7 +62,7 @@ Needs `opencv-contrib-python` ≥ 4.7 (`pip install -r requirements.txt`).
 Tests: `python -m pytest notebooks/test_vision.py notebooks/test_graph.py -q` · Live viewer: `python notebooks/vision_live.py --list`, then `--camera N` (keys: m map, p path preview, s save frame, q quit).
 
 ## Another rectangle with the same printed markers
-`python notebooks/vision_live.py --camera N --arena W H` (or `config.use_arena(W, H)`), with `W H` = measured distances between the **outer** corners of markers 0 → 1 and 0 → 3. Only the corner positions change. `config.use_a0()` = an A0-sized arena (1189 × 841 mm), used by `test_graph.py`.
+`python notebooks/vision_live.py --camera N --arena W H` (or `config.use_arena(W, H)`), with `W H` = measured distances between the **outer** corners of markers 0 → 1 and 0 → 3. Only the corner positions change.
 
 ## To measure on the real set-up (then update `config.py`)
 - printed marker sizes (ruler);

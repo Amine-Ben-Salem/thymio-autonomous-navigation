@@ -24,8 +24,8 @@ from src.vision.map_builder import Map  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def a0_sheet():
-    """The synthetic scenes of this file are drawn on a full A0 sheet."""
-    config.use_a0()
+    """The scenes of this file are on an A0-sized arena (1189 x 841 mm)."""
+    config.use_arena(1189.0, 841.0)
     yield
     config.use_default()
 
