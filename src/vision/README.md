@@ -30,13 +30,7 @@ path, explored, n_ops = global_path_find(segments, S, G, "Dijkstra")
 - `visibility_graph()` grows them by `ROBOT_RADIUS_MM + SAFETY_MARGIN_MM` (config) and returns the graph edges `segments` (list of `((x, y), (x, y))`), `S` and `G`, the input of `global_path_find`. Waypoints are corners of the grown obstacles, so following the path keeps the robot at least that clearance away from every obstacle.
 
 ## When `get_robot_pose()` returns `None`
-`vision.status["reason"]` says why:
-- `no new frame`: no new image since the last call (a frame is never used twice);
-- `robot marker not detected`: camera hidden, blur, occlusion;
-- `marker deformed (...)`: the marker doesn't map to a square of the right size (partly hidden, blurred);
-- `pose outside the arena`;
-- `camera moved and a corner marker is hidden`: the pixel → mm mapping can't be trusted.
-
+`vision.status["reason"]` says why; the cases are listed at the top of `vision.py`.
 `get_goal()` keeps the last seen goal when it is hidden (e.g. the robot is on top of it).
 
 ## Markers
@@ -50,22 +44,21 @@ Corner markers: cut **exactly** on the solid line (piece of 57.6 mm = 38.4 mm ma
 | 4 | robot, centred over the wheel axle, top edge to the front | 48.0 mm |
 | 5 | goal, flat on the paper | 38.4 mm |
 
-Camera: AUKEY Stream Series PC-W1, 1920 × 1080 MJPG at 30 fps, fixed focus 0.5–3 m, FOV ≥ 75° on the box (diagonal → `HFOV_DEG = 67.5`, 41° vertical; measure it with `webcam_check.py --fov`). The 840 mm paper depth needs the camera ≥ 1.15 m above the paper: put it at **~1.3 m**, over the middle. A 38.4 mm marker is then ~41 px wide (~7 px per cell).
+Camera: AUKEY Stream Series PC-W1, 1920 × 1080 MJPG at 30 fps, fixed focus 0.5–3 m. Horizontal field of view measured on the set-up: `HFOV_DEG = 66.5` (`webcam_check.py --fov`; the box gives ≥ 75° on the diagonal, 67.5° horizontal). With about 40° vertical, the 840 mm paper depth needs the camera ≥ 1.15 m above the paper: put it at **~1.3 m**, over the middle. A 38.4 mm marker is then ~43 px wide (~7 px per cell).
 
-Opening (`camera.py`): on Windows the default back-end (Media Foundation) took tens of seconds to open the webcam, and every change of resolution afterwards could restart it (main.py took 1-3 min to start). The size and MJPG are now given at the opening, with `OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS=0`; `camera.open_time_s` gives the time, and `python notebooks/webcam_check.py --camera N` compares the back-ends (`CAMERA_BACKEND`, `CAMERA_MJPG` in `config.py`). Measured field of view: 66.5° (`webcam_check.py --fov`).
+Opening (`camera.py`): on Windows the default back-end (Media Foundation) took tens of seconds to open the webcam, and every change of resolution afterwards could restart it (main.py took 1-3 min to start). The size and MJPG are now given at the opening, with `OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS=0`; `camera.open_time_s` gives the time, and `python notebooks/webcam_check.py --camera N` compares the back-ends (`CAMERA_BACKEND`, `CAMERA_MJPG` in `config.py`).
 
 ## Files
 `config.py` settings · `camera.py` capture thread · `markers.py` ArUco detection · `geometry.py` pixel → mm, height correction, marker pose · `map_builder.py` obstacle map · `graph.py` grown obstacles + visibility graph · `vision.py` public API + `MockVision` · `draw.py` debug overlay · `synthetic.py` synthetic test images.
 
 Needs `opencv-contrib-python` ≥ 4.7 (`pip install -r requirements.txt`).
 
-Tests: `python -m pytest notebooks/test_vision.py notebooks/test_graph.py -q` · Live viewer: `python notebooks/vision_live.py --list`, then `--camera N` (keys: m map, p path preview, s save frame, q quit).
+Tests: `python -m pytest notebooks/test_vision.py notebooks/test_graph.py notebooks/test_arena.py notebooks/test_webcam_check.py -q` · Live viewer: `python notebooks/vision_live.py --list`, then `--camera N` (keys: m map, p path preview, s save frame, q quit).
 
 ## Another rectangle with the same printed markers
 `python notebooks/vision_live.py --camera N --arena W H` (or `config.use_arena(W, H)`), with `W H` = measured distances between the **outer** corners of markers 0 → 1 and 0 → 3. Only the corner positions change.
 
-## To measure on the real set-up (then update `config.py`)
-- printed marker sizes (ruler);
-- robot half-width (`ROBOT_RADIUS_MM`, 55 mm with a 25 mm margin: valid because motion control turns in arcs, see `config.py`);
-- robot marker height above the paper, and its offset from the wheel axle (spin on the spot, fit a circle);
-- camera noise R: σx, σy, σθ from ~200 frames of a still robot, at several places in the arena.
+## Still to measure on the real set-up
+- accuracy of the pose → camera noise R of the filter (goal marker at 6–8 taped points, `notebooks/vision_measurements.ipynb`);
+- map check on the real arena (every obstacle found, real image saved in `data/vision/`);
+- overlay figure of the live window for the report.
