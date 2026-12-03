@@ -1,0 +1,42 @@
+stateDiagram-v2
+    direction TB
+
+    [*] --> INIT
+
+    INIT --> GLOBAL: Path found
+    INIT --> ERROR: No path
+    INIT --> KIDNAPPING: Robot lifted
+    INIT --> GOAL: Goal reached
+
+    GLOBAL --> LOCAL: Obstacle detected
+    GLOBAL --> GLOBAL: Localization reset / Replan
+    GLOBAL --> GOAL: Goal reached
+    GLOBAL --> ERROR: Planning failed
+    GLOBAL --> KIDNAPPING: Robot lifted
+
+    LOCAL --> GLOBAL: Avoidance finished / Replan
+    LOCAL --> GLOBAL: Localization reset / Replan
+    LOCAL --> GLOBAL: Avoidance inactive
+    LOCAL --> KIDNAPPING: Robot lifted
+    LOCAL --> GOAL: Goal reached
+    LOCAL --> ERROR: Planning failed
+
+    KIDNAPPING --> GLOBAL: Recovery / Replan
+    KIDNAPPING --> ERROR: Planning failed
+
+    GOAL --> [*]
+    ERROR --> [*]
+
+    classDef init fill:#f1f5f9,stroke:#64748b,color:#334155
+    classDef global fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef local fill:#fef3c7,stroke:#d97706,color:#92400e
+    classDef kidnapping fill:#f3e8ff,stroke:#9333ea,color:#581c87
+    classDef goal fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef error fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+
+    class INIT init
+    class GLOBAL global
+    class LOCAL local
+    class KIDNAPPING kidnapping
+    class GOAL goal
+    class ERROR error
