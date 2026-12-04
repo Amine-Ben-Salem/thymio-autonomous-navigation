@@ -135,9 +135,12 @@ class PoseTracker:
         self.ekf: Optional[PoseEKF] = None
         self.t_prev: Optional[float] = None
         self.rejected_in_a_row = 0
-        # Odometry alone (no camera), only used for the motion between two times: (t, pose)
+        # Odometry alone (no camera), only used for the motion between two times: (t, pose). Never moved to
+        # the camera, else the motion over a restart would be wrong
         self._odo = None
         self._history = deque()
+        # Odometry alone shown to the user (odometry_pose): the same wheels, restarted with the filter
+        self._alone = None
         # What happened at the last call, for display and logs:
         # "waiting" (no camera pose yet), "init", "camera" (pose used), "no camera" (None),
         # "rejected" (camera pose ignored), "reset" (restarted on the camera)
@@ -185,9 +188,10 @@ class PoseTracker:
     @property
     def odometry_pose(self):
         """Pose given by the odometry alone: the wheels integrated from the first camera pose, never corrected
-        by the camera (not even by a reset). None before the first camera pose. Its gap with `pose` shows how
-        the odometry drifts."""
-        return None if self._odo is None else self._odo.copy()
+        by the camera, except when the filter restarts on the camera ("reset": the robot was moved by hand,
+        kidnapping), where it starts again from the camera pose as at the start of a trial. None before the
+        first camera pose. Its gap with `pose` shows how the odometry drifts."""
+        return None if self._alone is None else self._alone.copy()
 
     def update(self, left_raw: float, right_raw: float, camera_pose: Optional[Sequence[float]],
                t: Optional[float] = None, t_camera: Optional[float] = None, targets: Optional[Sequence] = None,
@@ -222,7 +226,7 @@ class PoseTracker:
             std = self.last_camera_std = self.camera_std_of(camera_pose)
             kwargs = {"initial_std": std, **self.ekf_kwargs}
             self.ekf = PoseEKF(self.calib, camera_pose, camera_std=std, **kwargs)
-            self._odo = self.ekf.pose
+            self._odo = self._alone = self.ekf.pose
             self._remember(t)
             self.last_event = "init"
             return self.ekf.pose
@@ -232,6 +236,7 @@ class PoseTracker:
             self.n_long_dt += 1
         self.ekf.predict(left_raw, right_raw, dt)
         self._odo = odometry_step(self._odo, left_raw, right_raw, dt, self.calib)
+        self._alone = odometry_step(self._alone, left_raw, right_raw, dt, self.calib)
         self._remember(t)
 
         if camera_pose is None:
@@ -250,6 +255,7 @@ class PoseTracker:
             self.last_event = "rejected"
             if self.rejected_in_a_row >= self.reset_after:
                 self.ekf.reset(z, std)
+                self._alone = self.ekf.pose          # the odometry alone starts again here too
                 self.rejected_in_a_row = 0
                 self.last_event = "reset"
         self._apply_floor()

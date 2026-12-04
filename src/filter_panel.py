@@ -5,7 +5,9 @@ seen from above, and never the camera pose (that one is on the camera image):
 - the map: arena, obstacles (red), obstacles grown by the robot clearance (thin), path (green);
 - the filter: its pose (orange arrow), the 2-sigma ellipse of its position and its trail;
 - the odometry alone (blue, dotted): the wheels integrated from the first camera pose and never corrected by
-  the camera. Its gap with the filter is the drift of the odometry (wheel slip, rotation bias);
+  the camera, except after a kidnapping (filter restarted on the camera), where it starts again from the
+  camera pose like at the start of a trial. Its gap with the filter is the drift of the odometry (wheel
+  slip, rotation bias);
 - the standard deviations of x and y over the last 30 s, above a strip of the filter events: camera pose used
   (green), no camera (grey), camera pose rejected (red), filter restarted on the camera (violet);
 - one line of numbers: standard deviation of the heading, distance of the last camera pose to the prediction
@@ -34,7 +36,7 @@ FONT = cv2.FONT_HERSHEY_SIMPLEX
 
 HISTORY_S = 30.0       # s of standard deviations shown
 MAX_TRAIL = 20000      # points kept per trail (about 30 min at 10 Hz)
-MAX_PARTS = 50         # parts of the filter trail kept (one more after each reset)
+MAX_PARTS = 50         # parts of each trail kept (one more after each reset)
 PLOT_H, STRIP_H = 90, 8
 NUMBERS_H = 42         # two lines of numbers at the bottom
 
@@ -92,8 +94,8 @@ class FilterPanel:
 
     def clear(self):
         """Forget the trails and the history: a new trial starts."""
-        # filter trail: one list of points per part, a new part after a reset (no line across the jump)
-        self.filter_trail, self.odometry_trail = [[]], []
+        # trails: one list of points per part, a new part after a reset (no line across the jump)
+        self.filter_trail, self.odometry_trail = [[]], [[]]
         self.history = deque()               # (t, std x [mm], std y [mm], event)
         self.pose = self.cov = self.std = self.odometry = None
         self.event, self.distance, self.gate = None, None, None
@@ -106,12 +108,12 @@ class FilterPanel:
         self.pose, self.cov, self.std = tracker.pose, tracker.P, tracker.std
         self.odometry = tracker.odometry_pose
         self.event, self.distance, self.gate = tracker.last_event, tracker.last_distance, tracker.gate
-        if self.event == "reset" and self.filter_trail[-1]:
-            self.filter_trail.append([])
-        for trail, pose in ((self.filter_trail[-1], self.pose), (self.odometry_trail, self.odometry)):
-            trail.append(pose[:2].copy())
-            del trail[:-MAX_TRAIL]
-        del self.filter_trail[:-MAX_PARTS]
+        for parts, pose in ((self.filter_trail, self.pose), (self.odometry_trail, self.odometry)):
+            if self.event == "reset" and parts[-1]:
+                parts.append([])             # both start again at the camera pose (PoseTracker.odometry_pose)
+            parts[-1].append(pose[:2].copy())
+            del parts[-1][:-MAX_TRAIL]
+            del parts[:-MAX_PARTS]
         self.history.append((t, self.std[0], self.std[1], self.event))
         while self.history[0][0] < t - self.history_s:
             self.history.popleft()
@@ -151,10 +153,11 @@ class FilterPanel:
             cv2.polylines(img, [np.round(view.to_image(poly)).astype(np.int32)], True, RED, 2, cv2.LINE_AA)
         if path is not None and len(path) >= 2:
             cv2.polylines(img, [np.round(view.to_image(path)).astype(np.int32)], False, GREEN, 2, cv2.LINE_AA)
-        if len(self.odometry_trail) >= 2:                      # dotted: one short segment out of two
-            pts = np.round(view.to_image(self.odometry_trail)).astype(np.int32)
-            segments = [pts[i:i + 2] for i in range(0, len(pts) - 1, 2)]
-            cv2.polylines(img, segments, False, BLUE, 2, cv2.LINE_AA)
+        for part in self.odometry_trail:                         # dotted: one short segment out of two
+            if len(part) >= 2:
+                pts = np.round(view.to_image(part)).astype(np.int32)
+                segments = [pts[i:i + 2] for i in range(0, len(pts) - 1, 2)]
+                cv2.polylines(img, segments, False, BLUE, 2, cv2.LINE_AA)
         parts = [np.round(view.to_image(p)).astype(np.int32) for p in self.filter_trail if len(p) >= 2]
         if parts:
             cv2.polylines(img, parts, False, ORANGE, 2, cv2.LINE_AA)
