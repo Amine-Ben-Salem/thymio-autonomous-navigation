@@ -31,11 +31,11 @@ Implementation: `src/local_navigation/` (`local_navigator.py`, settings in `conf
 
 **What we have:**
 - **5 front infrared proximity sensors** (`prox.horizontal[0..4]`). Range ~7 cm on our robot and object (measured); the reading
-  is 0 or between ~1670 (far) and ~5070 (touching), and depends on the colour and material of the obstacle. They
+  is 0 or between ~2290 (70 mm) and ~4440 (touching), and depends on the colour and material of the obstacle. They
   look 40° to each side at most: **nothing senses the side of the robot next to the wheels**.
 - **A pose estimate at every step** (camera + odometry in the filter, or odometry alone when the camera
   is hidden).
-- **A global path** and the map of the black obstacles, which the FSM can check.
+- **A global path** and the map of the black obstacles, which the FSM gives to the local navigation (`set_map()`).
 
 **What the course says a good obstacle avoidance method must take into account** (slide 8):
 *the sensor readings, the kinematics/dynamics of the robot, and the overall goal direction*.
@@ -57,8 +57,8 @@ Implementation: `src/local_navigation/` (`local_navigator.py`, settings in `conf
 
 ## 3. Our method: turns on the spot and straight lines around a known object
 
-The algorithm (`LocalNavigator.step()`, called at every control step, ~10 Hz) is a small state machine, with
-the same structure as the course's solution of session 4 (a state variable, a condition to change state, one
+The algorithm (`LocalNavigator.step()`, called through `navigate()` at every step of `main.py`'s loop, about
+4 times per second on the robot) is a small state machine, inspired by the course's solution of session 4 (a state variable, a condition to change state, one
 behaviour per state):
 
 ```
@@ -73,30 +73,29 @@ The path, head-on:
 With Z = 30 mm, SIDE_GAP = 10 mm and alpha = 70°: x = 104.8 mm, y = 106.6 mm; P2 is only `Y_FACTOR` × y = 74.7 mm
 past the centre (the robot turns back towards its line sooner).
 
-1. **Detect** (`IDLE`): a front sensor sees the object closer than `Z + BRAKING` = 50 mm (the robot needs ~2 cm to
-   stop, so it turns about Z from it). All five sensors use this distance: with only Z for the outer ones, an
+1. **Detect** (`IDLE`): a front sensor sees the object closer than `Z + BRAKING` = 65 mm (the robot keeps moving
+   a little after it sees it, so it turns about Z from it). All five sensors use this distance: with only Z for the outer ones, an
    object ~8 cm beside the path was touched in simulation before they reacted.
 2. **Plan** (`plan()`): the centre of the object from the real readings (each sensor that sees it gives a surface
    point, the centre is one radius further; the estimates are averaged, weighted by the readings), the side (the
-   one where the sensors read less, the FSM's virtual readings of the black obstacles counting too; the same:
+   one where the sensors read less, the virtual readings of the black obstacles counting too; the same:
    away from the object; head-on: the right), and the three corners P1, P2, Q in map coordinates, measured from
    where the object is: the sidestep from the robot's line is `beside + side × SIDESTEP`, so an object already a
-   bit to the side needs a smaller (or larger) sidestep; Q is as far past the object as the robot was before it.
-   The FSM checks the legs against the map (§4); if the side is blocked and the other is not, the other side.
+   bit to the side needs a smaller (or larger) sidestep; P2 is `Y_FACTOR` × y past the centre, and Q on the line.
+   The legs are checked against the map (§4); if the side is blocked and the other is not, the other side.
 3. **Turn / go straight** (`TURN`, `FORWARD`): turn on the spot until facing the next point, then drive straight
    to it with the pose (camera + filter). During the first turn the sensors sweep across the object: their
-   estimates are added and the three points recomputed. Going to points rather than "turn 70°, go 116 mm":
+   estimates are added and the three points recomputed. Going to points rather than "turn 70°, go 105 mm":
    braking, slip and noise are corrected at each move, and head-on it is exactly the moves of the figure.
-4. **Align** (`ALIGN`): at Q, turn on the spot along the line. `finished = True`: the FSM resumes the path it
-   planned first (the robot is back on it), or replans if no waypoint of it can be reached in a straight line.
-   **The map is never changed** (`main.py`: `remember_obstacles=False`). If the waypoint was on the object
-   (closer than 98.5 mm to its centre), `target_blocked = True`: the FSM replans instead of resuming.
+4. **Align** (`ALIGN`): at Q, turn on the spot along the line. `finished = True`: the FSM plans a new path from
+   there (the robot is back on its path, behind the object). **The map is never changed.** `target_blocked`
+   (the waypoint was closer than 98.5 mm to the object's centre) is only used by the simulator and the logs.
 
-A second object in front during the moves ends the avoidance; a new one starts around it.
+A second object is not looked for during the moves (`CHECK_OTHER_OBJECTS = False`, §7).
 
 **How tight:** the gap beside the object is `SIDE_GAP` (10 mm). In simulation (ray-cast sensors with the measured
-table): 9 mm head-on, 9–13 mm with the object up to 70 mm to the side; with noise on the readings (± 60) and the
-pose (± 5 mm, ± 1.7°), 9 positions × 4 runs: smallest 4 mm, median 11 mm, no contact.
+table): 9 mm head-on, 6–11 mm with the object up to 70 mm to the side; with noise on the readings (± 60) and the
+pose (± 5 mm, ± 1.7°), 9 positions × 4 runs: smallest 4 mm, median 9 mm, no contact (`report.ipynb`, 4.8).
 
 **How far from the path:** about the sidestep (~10 cm head-on), less when the object is to the side.
 
@@ -108,22 +107,23 @@ towards its waypoint, along it).
 
 ## 4. The 2D obstacles of the map and the arena edges
 
-The black obstacles are flat: the proximity sensors do not see them. Two things keep the path around the object off them:
-- **The FSM's virtual readings** (Baptiste): while the local navigation decides and avoids, the FSM adds the
-  readings the sensors *would* give if the black obstacles and the arena edges were walls. They count in the
-  side choice (the side where the sensors read less).
-- **The FSM's check of the path** (`RobotFSM._path_free`): the sensors only see ~7 cm, the path around the
-  object goes ~10 cm to the side. So before it starts, the FSM checks, with the map, the robot's body every 15 mm
-  along the legs on the chosen side; if it would touch a black obstacle or leave the arena, the other side is
-  taken; if neither has room, the robot turns towards the object until it is beside it, and gives up. The cylinder is not put on the map, so the FSM takes the same
-  path again and meets it again (back and forth until the time limit in simulation): the cylinders must be placed
-  with room on at least one side. With the FSM's option `remember_obstacles=True` the cylinder is added to the map
-  and the robot takes the other passage; `main.py` keeps the map unchanged.
+The black obstacles are flat: the proximity sensors do not see them. At the start, the FSM gives the camera's map
+to the local navigation (`set_map()`), which builds a **virtual world** from it: the black obstacles grown by 15 mm
+and the arena edges as walls (`sensors.build_virtual_world`). Two things keep the path around the object off them:
+- **Virtual readings**: while an object is in front or an avoidance is running, `navigate()` adds the readings the
+  sensors *would* give if the black obstacles and the arena edges were walls (the larger of the real and virtual
+  reading, sensor by sensor). They count in the side choice (the side where the sensors read less).
+- **A check of the path** (`path_is_free`): the sensors only see ~7 cm, the path around the object goes ~10 cm to
+  the side. So before it starts, `plan()` checks, in the virtual world, the robot's body every 15 mm along the legs
+  on the chosen side; if it would touch a black obstacle or leave the arena, the other side is taken; if neither
+  has room, the robot turns towards the object until it is beside it, and gives up. The cylinder is not put on the
+  map, so the FSM's new path can lead back to it (back and forth until the time limit in simulation): the cylinders
+  must be placed with room on at least one side.
 - **The virtual readings never locate the cylinder**: on a test, a black obstacle's virtual reading was stronger
-  than the cylinder's real one and placed the centre 20 cm off. The FSM now also gives the real readings
-  (`real_prox`): the cylinder is detected and located with them only.
+  than the cylinder's real one and placed the centre 20 cm off. The real readings are kept apart (`real_prox`):
+  the cylinder is detected and located with them only.
 
-On presentation day, keep the cylinders ~20 cm from the black obstacles and the arena edges, on at least one side.
+The cylinders must be placed ~20 cm from the black obstacles and the arena edges, on at least one side.
 
 ---
 
@@ -135,12 +135,11 @@ mass"* (slide 72), and the *"problem of combination between attraction to a targ
 obstacles"* (slide 30). In our project:
 
 - **A cylinder placed straight on the path**, the target right behind it: the attraction points forward and
-  the repulsion straight back. Their sum has no sideways part: the robot stops or wobbles (dead-lock), the
-  most likely demo situation.
+  the repulsion straight back. Their sum has no sideways part: the robot stops or wobbles (dead-lock).
 - **Short-range sensors**: the repulsion is zero until ~7 cm, then grows fast: late, sharp reactions; and
   nothing senses the side of the robot next to the wheels.
 - **No explicit end**: the field never says *"the obstacle is passed"*, but the FSM needs that moment to
-  resume or replan the path.
+  replan the path.
 
 **What we give up:** smoother trajectories, and obstacles of any shape (ours must be the cylinder).
 
@@ -166,14 +165,17 @@ obstacles"* (slide 30). In our project:
   touched). We use only our 65 mm objects.
 - **The gap depends on the sensor table**: the centre is placed from the readings. The reading/distance
   table is measured on the printed cylinder (`local_navigation_test.ipynb`, section 4).
-- **The moves rely on the pose**: with the camera hidden, the odometry drifts during one avoidance (~10 s).
+- **The moves rely on the pose**: with the camera hidden, the odometry drifts during one avoidance (~20 s).
   On a robot tested alone (dead reckoning only), a constant offset of one wheel's measured speed makes it drift
   in one direction: it went around better on one side than on the other, though the code is symmetric. The
   filter with the camera corrects the heading at every frame.
 - **The left and right sensors do not read exactly the same** on a Thymio: the centre is placed a bit worse on
   one side. The reading/distance table is one table for all the sensors.
-- **Two objects close together**: the second one can be met around the first; the robot then ends the first
-  avoidance (another object in front) and starts the next one, and strays more from its path.
+- **Two objects close together**: a second object met while going around the first is not looked for
+  (`CHECK_OTHER_OBJECTS = False`: on the robot, a first centre estimate ~4 cm off made the same cylinder look
+  like a second one). Keep the objects apart.
+- **The loop runs at about 4 Hz on the robot** (recorded runs of `main.py`), the simulator at 10 Hz: on the
+  robot, the turns move further between two steps than in simulation.
 
 ---
 
@@ -181,7 +183,7 @@ obstacles"* (slide 30). In our project:
 
 This follows the course's hybrid architecture (slide 6): deliberative path planning on top, reactive
 obstacle avoidance below, and a supervisory layer between them: the FSM, *follow path* ⇄ *go around the
-cylinder* → *resume or replan*, plus *kidnapping* (ground sensors).
+cylinder* → *replan*, plus *kidnapping* (ground sensors).
 
 ---
 

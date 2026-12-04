@@ -12,7 +12,6 @@ from .sensors import (
     BODY_RADIUS,
     MAX_RANGE_MM,
     SENSOR_POSES,
-    CONE_HALF_ANGLE
 )
 
 
@@ -427,6 +426,28 @@ def plot_scenarios(
     fig.tight_layout()
 
     return fig, results
+
+
+def examples(offsets=(0, 30, -50), dt=0.25, noise_std=60.0):
+    """Report, section 4.9: the robot drives 800 mm along a straight path to a target, with our object 400 mm ahead,
+    `offsets` mm to the left of the path (0: on it). dt = 0.25 s: main.py's loop on the robot (~4 Hz). Noise on the
+    proximity readings (noise_std); the pose is exact (the filter's error changes slowly, a new random error at every
+    step would be harsher than on the robot)."""
+    import matplotlib.pyplot as plt
+
+    start, target = (0.0, 0.0, 0.0), (800.0, 0.0)
+    fig, axes = plt.subplots(1, len(offsets), figsize=(5.5 * len(offsets), 4.2), squeeze=False)
+    for ax, offset in zip(axes[0], offsets):
+        world, nav = World([cylinder(400, offset)]), LocalNavigator()
+        result = run(world, nav, start, target, dt=dt, noise_std=noise_std)
+        plot_run(world, start, [target], result, ax=ax, title=f"object {offset:+d} mm from the path")
+        ax.plot([p[0] for p in nav.points], [p[1] for p in nav.points], "o", color="0.5", ms=5)   # P1, P2, Q
+        ax.set_ylim(-200, 200)
+        print(f"object {offset:+4d} mm from the path: passed on the {nav.side}, gap {result.min_clearance:3.0f} mm, "
+              f"at most {result.max_deviation:3.0f} mm off the path, target reached in {result.time:4.1f} s")
+    fig.suptitle("Around the object: blue = to the target, orange = local navigation, grey dots = planned P1, P2, Q")
+    plt.tight_layout()
+    plt.show()
 
 
 def animate(name, noise_std=0.0, step=4):
