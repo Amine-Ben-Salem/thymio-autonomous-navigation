@@ -64,6 +64,8 @@ TOP_H, BOTTOM_H = 44, 76       # heights of the status bar and of the button bar
 PANEL_W = 440                  # width of the panel of the filter, window pixels
 MAX_SCALE = 0.6                # camera image at most 0.6 x 1920 x 1080 in the window
 SCREEN_MARGIN = (40, 60)       # left free on the screen for the window borders (w, h), screen pixels
+PERIOD = 1 / 15                # s between two images of the window (the webcam gives 25 per second)
+MIN_PAUSE = 0.01               # s left at least to the main loop between two images
 
 
 def _text(img, text, org, scale=0.55, colour=BAR_FG, thick=1):
@@ -101,7 +103,7 @@ def fit_scale(screen, panel_w=PANEL_W, max_scale=MAX_SCALE):
 
 
 class LiveView:
-    def __init__(self, vision, window="G17 robot", scale=None, planner="A*", period=0.1, preview_period=0.5,
+    def __init__(self, vision, window="G17 robot", scale=None, planner="A*", period=PERIOD, preview_period=0.5,
                  show=True, panel=True):
         """scale: of the camera image in the window; None: as large as fits on the screen, at most MAX_SCALE.
         panel: draw the panel of the filter on the right of the camera image."""
@@ -206,8 +208,11 @@ class LiveView:
     async def run(self):
         """Refresh the window until close()."""
         while not self._closed:
+            t0 = time.monotonic()
             self.refresh()
-            await asyncio.sleep(self.period)
+            # One image every `period` s: the time of the drawing is part of it (at least MIN_PAUSE s left
+            # to the main loop, which runs in the same thread)
+            await asyncio.sleep(max(MIN_PAUSE, self.period - (time.monotonic() - t0)))
 
     def close(self):
         self._closed = True
@@ -224,11 +229,18 @@ class LiveView:
             cam = self.vision.get_robot_pose()
             if cam is not None:
                 self.camera_pose = cam
-        else:
-            self.vision.get_goal()           # only to analyse the newest image
         frame = getattr(self.vision, "frame", None)
+        if self.tracker is not None:
+            # During a trial the main loop analyses the images (markers, poses) at its own rate; the window
+            # shows the newest image of the camera without analysing it again, so that the video stays fluid
+            # and the main loop keeps the time (the poses drawn are those of the last iteration).
+            latest = getattr(getattr(self.vision, "source", None), "latest", None)
+            newest = latest()[0] if latest is not None else None
+            if newest is not None:
+                frame = newest
         if frame is None:
-            scene = np.full((int(1080 * self.scale), int(1920 * self.scale), 3), 30, np.uint8)
+            scene = np.empty((int(1080 * self.scale), int(1920 * self.scale), 3), np.uint8)
+            scene[:] = 30
         else:
             scene = cv2.resize(self._scene(frame), None, fx=self.scale, fy=self.scale)
         img = self._compose(scene)
@@ -247,8 +259,8 @@ class LiveView:
 
     def _scene(self, frame):
         segments, path = self._graph()
-        base = frame.copy()
         arena = self.vision.arena
+        base = frame.copy() if arena is not None and segments else frame    # draw() copies it anyway
         if arena is not None and segments:
             for a, b in segments:
                 p, q = arena.to_image([a, b])

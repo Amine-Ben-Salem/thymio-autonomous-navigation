@@ -69,6 +69,13 @@ def draw_estimate(img, arena, pose, cov, colour=ORANGE):
     draw_pose(img, arena, pose, colour)
 
 
+def _canvas(height, width):
+    """Image of the panel background (np.full with a colour is about 10 times slower)."""
+    img = np.empty((height, width, 3), np.uint8)
+    img[:] = PANEL_BG
+    return img
+
+
 def _text(img, text, org, colour=TEXT, scale=0.45, thick=1):
     cv2.putText(img, text, org, FONT, scale, colour, thick, cv2.LINE_AA)
 
@@ -90,6 +97,7 @@ class MapView:
 class FilterPanel:
     def __init__(self, history_s=HISTORY_S):
         self.history_s = history_s
+        self._layer = None                   # (key, image) of the map without the filter (drawn once)
         self.clear()
 
     def clear(self):
@@ -121,7 +129,7 @@ class FilterPanel:
     # ------------------------------------------------------------------ drawing
     def draw(self, width, height, world_map=None, grown=None, path=None):
         """The panel, `width` x `height` pixels (BGR)."""
-        img = np.full((height, width, 3), PANEL_BG, np.uint8)
+        img = _canvas(height, width)
         _text(img, "Map and filter", (12, 24), TEXT, 0.55)
         legend = [("filter", ORANGE), ("odometry alone", BLUE), ("path", GREEN)]
         x = width - 12
@@ -133,15 +141,25 @@ class FilterPanel:
         bottom = height - NUMBERS_H - STRIP_H - PLOT_H - 20     # numbers, strip, plot, margins
         if world_map is not None:
             # Drawn on its own image, then copied: what goes out of the map (odometry far off) is cut
-            area = np.full((bottom - 38, width - 24, 3), PANEL_BG, np.uint8)
-            view = MapView(world_map.width_mm, world_map.height_mm, 0, 0, area.shape[1], area.shape[0])
-            self._draw_map(area, view, world_map, grown, path)
+            shape = (bottom - 38, width - 24)
+            view = MapView(world_map.width_mm, world_map.height_mm, 0, 0, shape[1], shape[0])
+            area = self._map_layer(shape, view, world_map, grown, path).copy()
+            self._draw_filter(area, view)
             img[38:bottom, 12:width - 12] = area
         else:
             _text(img, "no map yet", (12, 60), TEXT_DIM)
         self._draw_history(img, 12, bottom + 10, width - 24)
         self._draw_numbers(img, height - NUMBERS_H + 16)
         return img
+
+    def _map_layer(self, shape, view, world_map, grown, path):
+        """Arena, obstacles and path: drawn again only when one of them (or the size) changes."""
+        key = (shape, world_map, grown, path)
+        if self._layer is None or any(a is not b for a, b in zip(self._layer[0], key)):
+            img = _canvas(*shape)
+            self._draw_map(img, view, world_map, grown, path)
+            self._layer = (key, img)
+        return self._layer[1]
 
     def _draw_map(self, img, view, world_map, grown, path):
         corners = [(0, 0), (world_map.width_mm, 0), (world_map.width_mm, world_map.height_mm),
@@ -153,6 +171,9 @@ class FilterPanel:
             cv2.polylines(img, [np.round(view.to_image(poly)).astype(np.int32)], True, RED, 2, cv2.LINE_AA)
         if path is not None and len(path) >= 2:
             cv2.polylines(img, [np.round(view.to_image(path)).astype(np.int32)], False, GREEN, 2, cv2.LINE_AA)
+
+    def _draw_filter(self, img, view):
+        """Trails of the filter and of the odometry alone, their poses and the ellipse."""
         for part in self.odometry_trail:                         # dotted: one short segment out of two
             if len(part) >= 2:
                 pts = np.round(view.to_image(part)).astype(np.int32)
@@ -172,25 +193,25 @@ class FilterPanel:
         if not self.history:
             _text(img, "sigma x, y (mm): waiting for the filter", (x0 + 6, y0 + 16), TEXT_DIM)
             return
-        t_end = self.history[-1][0]
-        top = max(20.0, max(max(h[1], h[2]) for h in self.history))
+        t, sx, sy = np.array([h[:3] for h in self.history], dtype=float).T
+        events = [h[3] for h in self.history]
+        t_end = t[-1]
+        top = max(20.0, sx.max(), sy.max())
         _text(img, f"sigma x, y (mm), last {self.history_s:.0f} s", (x0 + 6, y0 + 16), TEXT_DIM)
         _text(img, f"{top:.0f}", (x0 + w - 30, y0 + 16), TEXT_DIM)
-
-        def px(t):
-            return x0 + w * (1.0 - (t_end - t) / self.history_s)
-
-        def py(s):
-            return y0 + PLOT_H - 4 - s / top * (PLOT_H - 26)
-
-        for k, colour in ((1, ORANGE), (2, LIGHT_ORANGE)):
-            pts = np.array([(px(h[0]), py(h[k])) for h in self.history])
+        px = x0 + w * (1.0 - (t_end - t) / self.history_s)
+        for s, colour in ((sx, ORANGE), (sy, LIGHT_ORANGE)):
+            pts = np.c_[px, y0 + PLOT_H - 4 - s / top * (PLOT_H - 26)]
             cv2.polylines(img, [np.round(pts).astype(np.int32)], False, colour, 2, cv2.LINE_AA)
+        # strip: one rectangle per run of the same event, from its first sample to the next run
         ys = y0 + PLOT_H + 4
-        times = [h[0] for h in self.history] + [t_end]
-        for i, h in enumerate(self.history):
-            a, b = int(round(px(times[i]))), int(round(px(times[i + 1])))
-            cv2.rectangle(img, (a, ys), (max(a, b), ys + STRIP_H), EVENT_COLOURS.get(h[3], FRAME), -1)
+        ends = np.round(np.append(px, x0 + w)).astype(int)
+        start = 0
+        for i in range(1, len(events) + 1):
+            if i == len(events) or events[i] != events[start]:
+                a, b = ends[start], ends[i]
+                cv2.rectangle(img, (a, ys), (max(a, b), ys + STRIP_H), EVENT_COLOURS.get(events[start], FRAME), -1)
+                start = i
 
     def _draw_numbers(self, img, y):
         """Line 1: uncertainty of the heading, distance of the last camera pose (rejected above the gate).
