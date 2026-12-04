@@ -77,6 +77,7 @@ async def connect(client=None, use_driver=True, timeout=CONNECT_TIMEOUT_S):
         except ConnectionRefusedError:
             raise RuntimeError("The Thymio Device Manager is not running: open Thymio Suite, then start "
                                "again.") from None
+    client.DEFAULT_SLEEP = 0.005
 
     if hasattr(client, "NODE_STATUS_AVAILABLE"):         # tdmclient
         try:
