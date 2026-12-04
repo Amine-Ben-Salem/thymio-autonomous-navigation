@@ -62,16 +62,52 @@ PHASE_LABEL = {"connecting": ("Connecting", DIM), "map": ("Build the map", ACCEN
                "done": ("Stopped", ACCENT)}
 TOP_H, BOTTOM_H = 44, 76       # heights of the status bar and of the button bar, window pixels
 PANEL_W = 440                  # width of the panel of the filter, window pixels
+MAX_SCALE = 0.6                # camera image at most 0.6 x 1920 x 1080 in the window
+SCREEN_MARGIN = (40, 60)       # left free on the screen for the window borders (w, h), screen pixels
 
 
 def _text(img, text, org, scale=0.55, colour=BAR_FG, thick=1):
     cv2.putText(img, text, org, FONT, scale, colour, thick, cv2.LINE_AA)
 
 
+def screen_size():
+    """(w, h) of the screen a window can use, in the pixels windows are sized in (with the scaling of the
+    screen set in Windows, e.g. 1536 x 889 for 3840 x 2400 at 250 %, taskbar excluded); None if unknown."""
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32                                   # Windows only
+        return user32.GetSystemMetrics(16), user32.GetSystemMetrics(17)  # SM_CXFULLSCREEN, SM_CYFULLSCREEN
+    except (AttributeError, OSError):
+        pass
+    try:
+        import tkinter
+        root = tkinter.Tk()
+        root.withdraw()
+        size = root.winfo_screenwidth(), root.winfo_screenheight() - 80  # menu bar, dock
+        root.destroy()
+        return size
+    except Exception:
+        return None
+
+
+def fit_scale(screen, panel_w=PANEL_W, max_scale=MAX_SCALE):
+    """Scale of the 1920 x 1080 camera image such that the whole window (bars, image, panel) fits on the
+    screen, at most max_scale."""
+    if screen is None:
+        return max_scale
+    w = (screen[0] - SCREEN_MARGIN[0] - panel_w) / 1920
+    h = (screen[1] - SCREEN_MARGIN[1] - TOP_H - BOTTOM_H) / 1080
+    return max(0.25, min(max_scale, w, h))
+
+
 class LiveView:
-    def __init__(self, vision, window="G17 robot", scale=0.6, planner="A*", period=0.1, preview_period=0.5,
+    def __init__(self, vision, window="G17 robot", scale=None, planner="A*", period=0.1, preview_period=0.5,
                  show=True, panel=True):
-        """panel: draw the panel of the filter on the right of the camera image."""
+        """scale: of the camera image in the window; None: as large as fits on the screen, at most MAX_SCALE.
+        panel: draw the panel of the filter on the right of the camera image."""
+        self._screen = screen_size() if show else None
+        if scale is None:
+            scale = fit_scale(self._screen, PANEL_W if panel else 0) if show else MAX_SCALE
         self.vision, self.window, self.scale, self.planner = vision, window, scale, planner
         self.period, self.preview_period, self.show = period, preview_period, show
         self.world_map = None        # vision.build_map()
@@ -96,8 +132,11 @@ class LiveView:
         self._buttons = []           # (action, x0, y0, x1, y1) in window pixels, for the mouse
         self.last_image = None       # last image shown (tests, screenshots)
         self.panel = FilterPanel() if panel else None
+        self._sized = False          # window set to the size of the image (first image only)
         if show:
-            cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)
+            # Resizable (maximise, drag the border): the image is scaled to the window, and OpenCV gives the
+            # mouse callback the pixels of the image, so the buttons still work
+            cv2.namedWindow(window, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
             cv2.setMouseCallback(window, self._on_mouse)
 
     # ------------------------------------------------------------------ session
@@ -195,6 +234,12 @@ class LiveView:
         img = self._compose(scene)
         self.last_image = img
         if self.show:
+            if not self._sized:
+                cv2.resizeWindow(self.window, img.shape[1], img.shape[0])
+                if self._screen is not None:     # OpenCV may open it partly off the screen: centre it
+                    x = max(0, (self._screen[0] - img.shape[1] - SCREEN_MARGIN[0] // 2) // 2)
+                    cv2.moveWindow(self.window, x, 0)
+                self._sized = True
             cv2.imshow(self.window, img)
             key = cv2.waitKey(1) & 0xFF
             if key != 255:
