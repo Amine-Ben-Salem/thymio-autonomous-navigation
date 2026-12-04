@@ -340,7 +340,8 @@ class LiveView:
     def _phase_label(self):
         """(text, colour) of the coloured label on the left of the status bar."""
         label, colour = PHASE_LABEL.get(self.phase, (self.phase, DIM))
-        if self.phase == "running" and self.cmd is not None and self.cmd.state.name in ("LOCAL", "KIDNAPPING"):
+        if self.phase == "running" and self.cmd is not None and self.cmd.state.name in ("GLOBAL", "LOCAL",
+                                                                                          "KIDNAPPING"):
             label = f"Running: {self.cmd.state.name.lower()}"
         if self.phase == "done" and self.trial_info.startswith("goal"):
             label, colour = "Goal reached", GOOD
