@@ -216,8 +216,8 @@ def test_log_replays_to_the_same_poses(tmp_path):
 def test_camera_std_follows_the_measured_points_and_stays_within_them():
     from src.filtering import camera_std_at
     assert camera_std_at(0.0)[0] == pytest.approx(4.6) and camera_std_at(136.0)[0] == pytest.approx(4.6)
-    assert camera_std_at(418.0)[0] == pytest.approx((4.6 + 27.2) / 2)          # linear in between
-    assert camera_std_at(700.0)[0] == pytest.approx(27.2) and camera_std_at(820.8)[0] == pytest.approx(27.2)
+    assert camera_std_at(418.0)[0] == pytest.approx((4.6 + 6.6) / 2)           # linear in between
+    assert camera_std_at(700.0)[0] == pytest.approx(6.6) and camera_std_at(820.8)[0] == pytest.approx(6.6)
     assert camera_std_at(400.0)[0] == camera_std_at(400.0)[1]                    # same for x and y
     assert camera_std_at(400.0)[2] == pytest.approx(np.radians(3.0))
 
@@ -234,16 +234,17 @@ def _corrected_after_one_image(y, offset_mm):
 def test_the_camera_counts_less_at_the_far_end_than_near_it():
     near, _ = _corrected_after_one_image(100.0, 8.0)
     far, _ = _corrected_after_one_image(780.0, 8.0)
-    # gain sigma_P^2 / (sigma_P^2 + sigma_camera^2): 100 / (100 + 4.6^2) near, 100 / (100 + 27.2^2) far
+    # gain sigma_P^2 / (sigma_P^2 + sigma_camera^2): 100 / (100 + 4.6^2) near, 100 / (100 + 6.6^2) far
     assert near == pytest.approx(8.0 * 100 / (100 + 4.6 ** 2), rel=1e-6)
-    assert far == pytest.approx(8.0 * 100 / (100 + 27.2 ** 2), rel=1e-6)
-    assert near > 5 * far
+    assert far == pytest.approx(8.0 * 100 / (100 + 6.6 ** 2), rel=1e-6)
+    assert near > far
 
 
-def test_a_far_camera_pose_60_mm_off_is_still_used_but_not_a_near_one():
-    """The gate uses the accuracy of the place: 60 mm is ~5 sigma near the camera, ~2 sigma at the far end."""
-    assert _corrected_after_one_image(100.0, 60.0)[1] == "rejected"
-    assert _corrected_after_one_image(780.0, 60.0)[1] == "camera"
+def test_the_gate_uses_the_accuracy_of_the_place():
+    """46 mm off: d^2 = 46^2 / (10^2 + 4.6^2) = 17.5 > 16.3 near the camera (rejected),
+    46^2 / (10^2 + 6.6^2) = 14.7 at the far end (used)."""
+    assert _corrected_after_one_image(100.0, 46.0)[1] == "rejected"
+    assert _corrected_after_one_image(780.0, 46.0)[1] == "camera"
 
 
 def test_a_given_camera_std_is_used_everywhere():

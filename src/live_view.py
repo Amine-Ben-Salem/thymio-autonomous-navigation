@@ -34,7 +34,7 @@ import numpy as np
 
 from .filter_panel import FilterPanel, _pt, draw_estimate, draw_pose
 from .global_navigation import global_path_find
-from .vision import Map, grow_obstacles, visibility_graph
+from .vision import grow_obstacles, visibility_graph
 from .vision.draw import draw
 
 # Colours (BGR, as OpenCV)
@@ -114,17 +114,12 @@ class LiveView:
         self.period, self.preview_period, self.show = period, preview_period, show
         self.world_map = None        # vision.build_map()
         self.grown = None            # grown obstacles
-        self.detected = []           # extra obstacles given to set_map (main.py gives none: the map never changes)
         self.fsm = None              # RobotFSM of the current trial: its path is drawn
         self.message = ""            # instruction of the current step (bottom line)
         self.phase = "connecting"    # see PHASES
         self.trial = 0               # number of the current / last trial
         self.trial_info = ""         # summary of the last trial given by main.py, e.g. "goal, 42 s, ..."
         self.robot_status = "Thymio: connecting"
-        # Always False: the K switch (keep the obstacles detected while avoiding) is gone, the map never changes.
-        # Still read by main.py, until main.py is cleaned too.
-        self.keep_obstacles = False
-        self.quit = False            # Quit asked (button or key)
         self.pose = self.camera_pose = self.tracker = self.cmd = None
         self._segments = self._path = self._nav = None
         self._t_preview = 0.0
@@ -142,11 +137,10 @@ class LiveView:
             cv2.setMouseCallback(window, self._on_mouse)
 
     # ------------------------------------------------------------------ session
-    def set_map(self, world_map, detected=()):
-        """Map of the vision, plus `detected` obstacles if any (planned around like the others)."""
-        self.world_map, self.detected = world_map, [np.asarray(p, dtype=float) for p in detected]
-        full = Map(world_map.width_mm, world_map.height_mm, list(world_map.obstacles) + self.detected)
-        self.grown = grow_obstacles(full)
+    def set_map(self, world_map):
+        """Map of the vision (it never changes during a trial)."""
+        self.world_map = world_map
+        self.grown = grow_obstacles(world_map)
         self._nav = None
         self._t_preview = 0.0
 
@@ -176,8 +170,6 @@ class LiveView:
 
     def push(self, action):
         """An action asked by a button or a key (or a test). Ignored when the phase does not offer it."""
-        if action == "quit":
-            self.quit = True
         if self.allowed(action):
             self._actions.append(action)
 

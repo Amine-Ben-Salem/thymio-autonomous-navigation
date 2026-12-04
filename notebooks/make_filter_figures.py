@@ -20,7 +20,6 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import Ellipse  # noqa: E402
 
 import tune_filter as tf  # noqa: E402
-from src.filtering import ekf as ekf_module  # noqa: E402
 from src.filtering import load_calibration  # noqa: E402
 from src.filtering import tracker as tracker_module  # noqa: E402
 

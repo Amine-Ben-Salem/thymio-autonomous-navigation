@@ -136,11 +136,12 @@ def test_whole_session_with_the_buttons(session):
         view.push("start")                               # ignored
         view.push("map")
         await until(lambda: view.phase == "place")
+        seen["map before"] = [p.copy() for p in view.world_map.obstacles]
         view.push("start")
         await until(lambda: view.phase == "running")
         await until(lambda: view.phase == "done")         # trial 1: around the box to the goal
         seen["trial 1"] = view.trial_info
-        seen["kept"] = len(view.detected)
+        seen["map after"] = list(view.world_map.obstacles)
         robot.pose = START                               # put back by hand
         view.push("start")                               # Retry
         await until(lambda: view.phase == "running" and view.trial == 2)
@@ -158,7 +159,9 @@ def test_whole_session_with_the_buttons(session):
 
     asyncio.run(asyncio.wait_for(both(), 120))
     assert seen["trial 1"].startswith("goal")
-    assert seen["kept"] == 0                     # main.py never adds the obstacles seen to the map (remember_obstacles=False)
+    before, after = seen["map before"], seen["map after"]   # the map never changes: the box seen by the sensors
+    assert len(before) == len(after)                         # is not added to it
+    assert all(np.array_equal(p, q) for p, q in zip(before, after))
     assert seen["trial 2"].startswith("stopped")
     assert seen["motors after stop"] == [0, 0]
     assert disconnected and robot.targets == [0, 0]

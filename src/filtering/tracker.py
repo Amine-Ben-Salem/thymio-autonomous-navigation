@@ -58,16 +58,16 @@ MAX_CAMERA_AGE = 1.0     # s; an older (or future) t_camera is a clock problem: 
 MIN_STD = (3.0, 3.0, np.radians(1.5))
 HISTORY_S = 2.0          # s of odometry kept to compensate the camera delay
 
-# Accuracy of the camera position on the final arena (2026-12-01, notebooks/vision_measurements.ipynb of
-# branch vision-tests): the goal marker put at 2 points, its centre measured with a tape from the corner
-# markers. Error of the camera (vision - tape): 4.6 mm at (22, 136) mm, near the camera; 27.2 mm at
-# (850, 700) mm, at the far end. The error is the same from one image to the next (not noise) and grows with
-# the distance to the camera, i.e. with y. The standard deviation of x and of y is interpolated linearly in
-# y between these two points and kept constant outside them (no extrapolation beyond the measurements).
-# The size of the error is used for each axis: conservative (the filter trusts the camera a bit less than
-# it could). Assumption: the error depends on y only (the far point is also near the right edge; a point
-# near the camera on the right was not measured). Heading: not measured, 3 deg as before.
-CAMERA_STD_POINTS = ((136.0, 4.6), (700.0, 27.2))      # (y [mm], std of x and y [mm])
+# Accuracy of the camera position on the final arena (2026-12-01, notebooks/vision_measurements.ipynb,
+# report 2.8): the goal marker put at 2 points, its centre measured with a tape from the corner markers.
+# Error of the camera (vision - tape): 4.6 mm at (22, 136) mm, near the camera; 6.6 mm at (850, 700) mm, at
+# the far end. (27.2 mm was first recorded at the far point: one of the 30 images averaged there still had
+# the goal at the first point; without it the error is 6.6 mm, report 2.8.) The error is the same from one
+# image to the next (not noise). The standard deviation of x and of y is interpolated linearly in y between
+# these two points and kept constant outside them (no extrapolation beyond the measurements). The size of
+# the error is used for each axis: conservative (the filter trusts the camera a bit less than it could).
+# Heading: not measured, 3 deg as before.
+CAMERA_STD_POINTS = ((136.0, 4.6), (700.0, 6.6))       # (y [mm], std of x and y [mm])
 CAMERA_STD_THETA = np.radians(3.0)                     # rad
 
 
@@ -116,7 +116,7 @@ class PoseTracker:
 
         log_path: CSV file where every call to update() is written (None: no log).
         extra_fields: names of extra numeric columns, given to update() as `extra` (e.g. the proximity and
-        ground sensors in main.py, to replay the FSM with notebooks/replay_fsm.py).
+        ground sensors in main.py, so that the FSM can be replayed offline).
 
         min_std: floor of the standard deviations (x [mm], y [mm], theta [rad]) after a camera update.
         At 15 images per second the filter averages the camera and its uncertainty drops far below the

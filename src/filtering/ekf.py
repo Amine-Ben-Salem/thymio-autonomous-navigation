@@ -24,9 +24,10 @@ DEFAULT_CAMERA_STD = (5.0, 5.0, np.radians(3.0))      # mm, mm, rad
 # Process noise: the uncertainty of the odometry grows with the distance travelled and with the
 # angle turned (wheel slip and calibration errors, which the speed sensor cannot see).
 # Each constant is a variance per unit of motion. First set from reference errors (std of 2 % over
-# 300 mm, 5 deg per 90 deg turn, 1 deg per 300 mm), then tuned on the live runs of 2026-11-18 (AUKEY
-# webcam, camera hidden 141 s in total, notebooks/tune_filter.py): with these values 98-100 % of the errors
-# stay within 3 sigma; with the first ones only 79-89 %, the filter was over-confident in the turns.
+# 300 mm, 5 deg per 90 deg turn, 1 deg per 300 mm), then tuned on the 6 live runs of 2026-11-18 (AUKEY
+# webcam, camera hidden from the filter 288 s in total, notebooks/tune_filter.py; report 5.9): with these
+# values 99-100 % of the errors stay within 3 sigma; with the first ones only 82-95 %, the filter was
+# over-confident in the turns.
 #   distance: x2 -> std of 2.8 % over 300 mm
 #   turning:  x3 -> std of 8.7 deg per 90 deg turn in place (includes the ~7 % rotation bias, not corrected)
 #   drift:    unchanged, std of 1 deg of heading per 300 mm of straight line

@@ -1,127 +1,25 @@
-"""Demonstrators of the Kalman filter (src/filtering/demo.py, report section 5.15).
+"""Demonstrators of the Kalman filter (src/filtering/demo.py, report section 5.13), on the saved runs of main.py.
 
-The live part runs on a simulated Thymio and a camera that sees it, so that the cells of the report are known
-to work before the robot is connected. Run from the repository root:
+Run from the repository root:
     python -m pytest notebooks/test_filter_demo.py -q
 """
 
-import asyncio
 import os
 import sys
+import time
 
-import matplotlib
 import numpy as np
 import pytest
 
-matplotlib.use("Agg")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import matplotlib.pyplot as plt  # noqa: E402
-
 from src.filtering import demo  # noqa: E402
-from src.local_navigation.simulation import World  # noqa: E402
-from src.local_navigation.test_local_navigation import FakeThymio  # noqa: E402
-from src.vision import config  # noqa: E402
-
-ARENA = (871.8, 820.8)
-
-
-class Robot(FakeThymio):
-    """Sends its variables like tdmclient (counted to notice a lost link)."""
-
-    def __init__(self, *args, **kwargs):
-        self.listeners = []
-        super().__init__(*args, **kwargs)
-
-    def add_variables_changed_listener(self, listener):
-        self.listeners.append(listener)
-
-    def _sense(self):
-        super()._sense()
-        for listener in self.listeners:
-            listener(self, {})
-
-    def disconnect(self):
-        pass
-
-
-class Camera:
-    """Sees the simulated robot exactly, at every iteration."""
-
-    def __init__(self, robot):
-        self.robot, self.t_capture, self.frame = robot, None, None
-
-    def get_robot_pose(self):
-        self.t_capture = self.robot.clock
-        return tuple(self.robot.pose)
-
-    def close(self):
-        pass
-
-
-@pytest.fixture
-def rig(monkeypatch, tmp_path):
-    config.use_arena(*ARENA)
-    monkeypatch.setattr(demo, "LOG_DIR", str(tmp_path))
-    robot = Robot(World([]), (300.0, 300.0, 0.0))
-    rig = asyncio.run(demo.connect_rig(robot="baptiste", vision=Camera(robot), client=robot))
-    yield rig, robot
-    config.use_default()
 
 
 @pytest.fixture
 def no_plots(monkeypatch):
-    monkeypatch.setattr(plt, "show", lambda *a, **k: plt.close("all"))
-
-
-def record(rig, robot, **kwargs):
-    async def run():
-        return await demo.drive_and_record(rig, show=False, clock=lambda: robot.clock, **kwargs)
-    return asyncio.run(run())
-
-
-def test_drives_around_the_rectangle_and_logs_the_camera_while_hidden(rig):
-    rig, robot = rig
-    path = record(rig, robot, duration=60, hide=[(20, 8)])
-    log = demo.load_log(path)
-    hidden = log["camera_hidden"] == 1
-    assert 7 < np.sum(np.diff(log["t"])[hidden[1:]]) < 9           # 8 s hidden from the filter
-    assert not np.isnan(log["cam_x"][hidden]).any()                 # ... but the camera is still logged
-    moved = np.sum(np.hypot(np.diff(log["cam_x"]), np.diff(log["cam_y"])))
-    assert moved > 1000                                              # it drives around the rectangle
-    corners = demo.rectangle(*ARENA)
-    assert np.all((log["cam_x"] > corners[:, 0].min() - 80) & (log["cam_x"] < corners[:, 0].max() + 80))
-    assert "reset" not in log["event"] and robot.targets == [0, 0]  # stopped at the end
-
-
-def test_lifting_the_robot_stops_it_and_moving_it_restarts_the_filter(rig):
-    rig, robot = rig
-
-    async def kidnap():
-        await asyncio.sleep(0)
-        while robot.clock < 15:
-            await asyncio.sleep(0)
-        robot.lifted = True
-        while robot.clock < 17:
-            await asyncio.sleep(0)
-        assert robot.targets == [0, 0]                               # lifted: motors off
-        x, y, th = robot.pose
-        robot.pose, robot.lifted = (x + 250.0, y + 100.0, th), False
-
-    async def both():
-        task = asyncio.create_task(kidnap())
-        path = await demo.drive_and_record(rig, duration=25, show=False, clock=lambda: robot.clock)
-        await task
-        return path
-
-    original_sleep = robot.sleep
-
-    async def sleep(duration):                                       # let the kidnapper run between steps
-        await original_sleep(duration)
-        await asyncio.sleep(0)
-    robot.sleep = sleep
-    log = demo.load_log(asyncio.run(both()))
-    assert "reset" in log["event"]
+    """The figures and their text are not shown."""
+    monkeypatch.setattr(demo, "_show", lambda jpeg, text: None)
 
 
 def test_demonstrators_run_on_the_saved_runs(no_plots):
@@ -136,3 +34,78 @@ def test_demonstrators_run_on_the_saved_runs(no_plots):
 def test_a_small_shift_is_absorbed_without_restart(no_plots):
     r = demo.kidnapping(demo.DEFAULT_LOG, at=30, shift=(15, 0, 0))
     assert "reset" not in r.event
+
+
+@pytest.mark.parametrize("hide, shift, at", [((20.0, 10.0), None, None), ((3.0, 40.0), None, None),
+                                              (None, (200.0, 50.0, 10.0), 30.0)])
+def test_the_fast_replay_gives_the_full_replay(hide, shift, at):
+    """Replayer starts from the tracker kept before the first iteration that changes: same filter as replay()."""
+    full = demo.replay(demo.DEFAULT_LOG, hide=[hide] if hide else (), shift=shift, at=at)
+    fast = demo.Replayer(demo.DEFAULT_LOG).run(hide=hide, shift=shift, at=at)
+    assert full.event == fast.event
+    for a, b in ((full.pose, fast.pose), (full.cov, fast.cov), (full.odometry, fast.odometry), (full.d2, fast.d2)):
+        assert np.allclose(a, b, equal_nan=True)
+
+
+def test_a_new_figure_is_fast_enough_to_follow_a_slider():
+    """About 20-40 ms on a laptop; matplotlib took about half a second (a generous bound against slow machines)."""
+    rp = demo.Replayer(demo.DEFAULT_LOG)
+    times = []
+    for start in np.arange(5.0, 50.0, 5.0):
+        t = time.perf_counter()
+        demo._hidden_camera_image(rp, start, 10.0)
+        times.append(time.perf_counter() - t)
+    assert np.median(times) < 0.15
+
+
+@pytest.fixture
+def shown(monkeypatch):
+    """What the widgets display (the box of controls, figure and text), without a notebook."""
+    pytest.importorskip("ipywidgets")
+    import IPython.display
+    objs = []
+    monkeypatch.setattr(IPython.display, "display", lambda *o: objs.extend(o))
+    return objs
+
+
+def parts(box):
+    """(controls, Image widget, HTML widget) of a demonstrator widget."""
+    *rows, image, text = box.children
+    return [c for row in rows for c in row.children], image, text
+
+
+def test_moving_a_slider_redraws_the_figure_and_the_text(shown):
+    demo.hidden_camera_widget(demo.DEFAULT_LOG)
+    (start, duration), image, text = parts(shown[0])
+    first = bytes(image.value)                                    # ipywidgets keeps a memoryview
+    assert first.startswith(b"\xff\xd8") and "Camera hidden 10.0 s" in text.value   # a JPEG
+    start.value, duration.value = 30.0, 5.0
+    assert bytes(image.value) != first and "Camera hidden 5.0 s" in text.value
+
+
+def test_one_drawing_per_burst_of_slider_moves_with_the_last_values(shown, monkeypatch):
+    """A drawing is scheduled at the first move; the moves that follow before it runs only change its values."""
+    scheduled, drawn = [], []
+    monkeypatch.setattr(demo, "_call_later", scheduled.append)
+    monkeypatch.setattr(demo, "_hidden_camera_image",
+                        lambda rp, start, duration, margin=4.0: (drawn.append((start, duration)) or b"jpg", "", None))
+
+    demo.hidden_camera_widget(demo.DEFAULT_LOG)
+    (start, duration), image, _ = parts(shown[0])
+    assert drawn == [(20.0, 10.0)] and bytes(image.value) == b"jpg"   # the first figure, at once
+    for t in (21.0, 22.0, 23.0):
+        start.value = t
+    duration.value = 5.0
+    assert len(scheduled) == 1                                    # four moves, one drawing
+    scheduled[0]()
+    assert drawn[-1] == (23.0, 5.0)                               # with the last values
+
+
+def test_the_real_kidnapping_disables_the_sliders(shown):
+    demo.kidnapping_widget()
+    (menu, at, dx, dy, dtheta), image, text = parts(shown[0])
+    assert "restarted" in text.value and not at.disabled          # 200 mm at 30 s: a restart
+    before = text.value
+    menu.value = demo.REAL_KIDNAPPING
+    assert at.disabled and dx.disabled                             # the real one, recorded by main.py
+    assert text.value != before and "restarted" in text.value
