@@ -30,7 +30,7 @@ class MotionController:
     """Compute a forward arc towards a 2D waypoint (or a turn in place when it is far off the heading).
 
     Call compute(pose, target), or use controller(pose, target).
-    The speed and turning gains should be tuned on the actual robot.
+    The gains were tuned on the robot (report, section 6.3).
     """
 
     def __init__(self, config: Optional[MotionConfig] = None):
