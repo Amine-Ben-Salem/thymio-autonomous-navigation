@@ -94,8 +94,9 @@ past the centre (the robot turns back towards its line sooner).
 A second object is not looked for during the moves (`CHECK_OTHER_OBJECTS = False`, §7).
 
 **How tight:** the gap beside the object is `SIDE_GAP` (10 mm). In simulation (ray-cast sensors with the measured
-table): 9 mm head-on, 6–11 mm with the object up to 70 mm to the side; with noise on the readings (± 60) and the
-pose (± 5 mm, ± 1.7°), 9 positions × 4 runs: smallest 4 mm, median 9 mm, no contact (`report.ipynb`, 4.8).
+table, 4 steps per second like `main.py` on the robot): 9 mm head-on, 7–13 mm with the object up to 70 mm to the
+side; with noise on the readings (± 60) and the pose (± 5 mm, ± 1.7°), 9 positions × 4 runs: median 8 mm, and the
+robot touches the object in 3 runs out of 36 (`report.ipynb`, 4.8).
 
 **How far from the path:** about the sidestep (~10 cm head-on), less when the object is to the side.
 
@@ -174,8 +175,9 @@ obstacles"* (slide 30). In our project:
 - **Two objects close together**: a second object met while going around the first is not looked for
   (`CHECK_OTHER_OBJECTS = False`: on the robot, a first centre estimate ~4 cm off made the same cylinder look
   like a second one). Keep the objects apart.
-- **The loop runs at about 4 Hz on the robot** (recorded runs of `main.py`), the simulator at 10 Hz: on the
-  robot, the turns move further between two steps than in simulation.
+- **The loop runs at about 4 Hz on the robot** (recorded runs of `main.py`): the turns move further between two
+  steps than at 10 Hz, hence the slower turns near the target angle (`K_TURN`, `TURN_MIN_SPEED`); the results
+  above are simulated at the same 4 Hz.
 
 ---
 

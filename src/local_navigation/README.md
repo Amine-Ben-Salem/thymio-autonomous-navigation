@@ -99,25 +99,22 @@ else:                         motion control drives to the waypoint
 ## Checked in simulation
 
 `python -m pytest src/local_navigation -q` (the simulator: ray-cast sensors with the table of `sensors.py`).
-With the settings above (the same results as `report.ipynb`, section 4.8):
+With the settings above, at the rate of `main.py`'s loop on the robot (4 steps per second, `dt = 0.25` s), as in
+`report.ipynb`, section 4.8:
 
 | Object position | Side taken | Smallest gap (planned 10 mm) | Back on the line |
 |---|---|---|---|
-| on the path | right | 9 mm | 9 mm off, 2° |
-| 30 mm to the left | right | 7 mm | 8 mm off, 0° |
-| 15 mm to the right | right | 6 mm | 6 mm off, 1° |
-| 50 mm to the right | left | 9 mm | 7 mm off, 1° |
-| 70 mm to the left | right | 11 mm | 7 mm off, 0° |
-
-With the object 15 mm to the right, only the middle sensor sees it at 65 mm: one sensor alone says nothing about
-the side, so the robot treats it as head-on and passes on the right.
+| on the path | right | 9 mm | 4 mm off, 2° |
+| 30 mm to the left | right | 9 mm | 5 mm off, 1° |
+| 15 mm to the right | left | 10 mm | 8 mm off, 1° |
+| 50 mm to the right | left | 7 mm | 5 mm off, 1° |
+| 70 mm to the left | right | 13 mm | 5 mm off, 2° |
 
 With noise on the readings (± 60) and on the pose (± 5 mm, ± 1.7°), 9 positions from 60 mm to the left to 60 mm to
-the right, 4 runs each: smallest gap 4 mm, median 9 mm, no contact. All the scenarios of `simulation.py`
-(two objects, diagonal path, waypoint behind or on the object, ...) reach the target without contact, with
-and without noise.
-
-The simulator steps at 10 Hz; on the robot, the loop of `main.py` runs at about 4 Hz (recorded runs).
+the right, 4 runs each: median gap 8 mm, and the robot touches the object in 3 runs out of 36 (by up to 9 mm in the
+simulator). The scenarios of `simulation.py` (two objects, diagonal path, waypoint behind or on the object, ...) all
+reach the target; without noise none touches the object, with noise two of them graze it by 2 to 3 mm (head-on,
+waypoint on the object). For more margin on the robot, increase `SIDE_GAP`.
 
 ## Settings (`config.py`)
 
