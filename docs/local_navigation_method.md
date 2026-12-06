@@ -96,7 +96,7 @@ A second object is not looked for during the moves (`CHECK_OTHER_OBJECTS = False
 **How tight:** the gap beside the object is `SIDE_GAP` (10 mm). In simulation (ray-cast sensors with the measured
 table, 4 steps per second like `main.py` on the robot): 9 mm head-on, 7–13 mm with the object up to 70 mm to the
 side; with noise on the readings (± 60) and the pose (± 5 mm, ± 1.7°), 9 positions × 4 runs: median 8 mm, and the
-robot touches the object in 3 runs out of 36 (`report.ipynb`, 4.8).
+robot touches the object in 3 runs out of 36 (`Group_T17_report.ipynb`, 4.8).
 
 **How far from the path:** about the sidestep (~10 cm head-on), less when the object is to the side.
 

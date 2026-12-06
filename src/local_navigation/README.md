@@ -7,7 +7,7 @@ flat: the global path avoids them, the proximity sensors never see them.
 When a front sensor sees the object, the robot leaves its path with turns on the spot and straight lines only,
 drives past the object, comes back onto its path behind it, and turns along the path again. Then the FSM plans a
 new path from there. Why this method, compared with those of the course: `docs/local_navigation_method.md`. The
-full explanation, for someone new to the project: `report.ipynb`, section 4.
+full explanation, for someone new to the project: `Group_T17_report.ipynb`, section 4.
 
 ![The path, head-on](../../docs/figures/local_nav_v2_path.png)
 
@@ -100,7 +100,7 @@ else:                         motion control drives to the waypoint
 
 `python -m pytest src/local_navigation -q` (the simulator: ray-cast sensors with the table of `sensors.py`).
 With the settings above, at the rate of `main.py`'s loop on the robot (4 steps per second, `dt = 0.25` s), as in
-`report.ipynb`, section 4.8:
+`Group_T17_report.ipynb`, section 4.8:
 
 | Object position | Side taken | Smallest gap (planned 10 mm) | Back on the line |
 |---|---|---|---|
@@ -133,7 +133,7 @@ waypoint on the object). For more margin on the robot, increase `SIDE_GAP`.
 | `POINT_TOLERANCE`, `MAX_TIME` | 10 mm, 60 s | point reached, give up |
 | `GROUND_THRESHOLD`, `LIFTED_TIME`, `ON_FLOOR_TIME` | 50, 0.2 s, 1 s | kidnapping |
 
-All of them are explained in `report.ipynb`, section 4.5. `ROBOT_HALF_WIDTH` is 56 mm (half the width of the
+All of them are explained in `Group_T17_report.ipynb`, section 4.5. `ROBOT_HALF_WIDTH` is 56 mm (half the width of the
 Thymio, ~112 mm); the global path (`src/vision/config.py`, `ROBOT_RADIUS_MM`) uses 55 mm for its clearance: 1 mm
 apart, no effect at this scale.
 
@@ -151,7 +151,7 @@ object is placed from it, so the gaps depend on it.
 | `robot_test.py` | test on the robot alone (pose from dead reckoning) |
 | `test_local_navigation.py` | tests: the figure, side, centre, map check, kidnapping, the whole FSM |
 | `notebooks/local_navigation_test.ipynb` | step by step on the robot: quick test, sensor table, avoidance runs |
-| `report.ipynb` §4 | the method, and a standalone cell that runs the simulation |
+| `Group_T17_report.ipynb` §4 | the method, and a standalone cell that runs the simulation |
 
 From the repository root:
 ```bash

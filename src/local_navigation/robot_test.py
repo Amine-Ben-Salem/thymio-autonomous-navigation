@@ -1,7 +1,7 @@
 """Run the local navigation on the real Thymio, alone: no camera, no global planner.
 
 The pose comes from dead reckoning (measured wheel speeds + calibration), which is good enough over
-the 1-2 m of a test. Used by notebooks/local_navigation_test.ipynb and report.ipynb (top-level await):
+the 1-2 m of a test. Used by notebooks/local_navigation_test.ipynb and Group_T17_report.ipynb (top-level await):
 
     from src.local_navigation import robot_test as rt
     client, node = await rt.connect()

@@ -6,7 +6,7 @@ Thymio project for **MICRO-452 Basics of Mobile Robotics** (EPFL, Autumn 2026).
 
 The complete project documentation, including the system architecture,
 algorithms, implementation and experimental results, is available in the
-**[project report (report.ipynb)](report.ipynb)**.
+**[project report (Group_T17_report.ipynb)](Group_T17_report.ipynb)**.
 
 ## Team
 
@@ -21,7 +21,7 @@ algorithms, implementation and experimental results, is available in the
 
 ```
 .
-├── report.ipynb          # project report (deliverable)
+├── Group_T17_report.ipynb  # project report (deliverable)
 ├── main.py               # runs the whole project
 ├── requirements.txt
 ├── src/
@@ -62,7 +62,7 @@ python main.py
 ```
 
 For detailed operating instructions, refer to the
-[project report](report.ipynb).
+[project report](Group_T17_report.ipynb).
 
 ## Deadline
 

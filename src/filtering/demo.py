@@ -1,4 +1,4 @@
-"""Demonstrators of the Kalman filter for the report (section 5.13), run from report.ipynb on runs of main.py
+"""Demonstrators of the Kalman filter for the report (section 5.13), run from Group_T17_report.ipynb on runs of main.py
 saved in data/tracker_logs/ (no robot needed).
 
 Two questions, asked of a run of the robot (a log):
