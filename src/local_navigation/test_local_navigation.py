@@ -462,7 +462,7 @@ def test_kidnapping_goes_through_the_fsm():
     saved = config.ARENA_W_MM, config.ARENA_H_MM, dict(config.CORNER_IDS)
     config.use_arena(1000.0, 700.0)
     try:
-        fsm = RobotFSM(Map(1000.0, 700.0, []), goal=(900.0, 350.0), map_sensors=False)
+        fsm = RobotFSM(Map(1000.0, 700.0, []), goal=(900.0, 350.0))
         pose, prox = (100.0, 350.0, 0.0), [0] * 7
         cmds = [fsm.step(pose, prox, 0.1, ground=FLOOR) for _ in range(3)]
         assert cmds[-1].state == State.GLOBAL and max(cmds[-1].left, cmds[-1].right) > 0

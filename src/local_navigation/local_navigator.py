@@ -1,7 +1,7 @@
 """Local navigation: go around our object (a cylinder of known size) with turns on the spot and straight lines,
 and come back onto the path.
 
-Same structure as the course's solution of session 4: a state variable, a condition to change state, one
+Inspired by the course's solution of session 4: a state variable, a condition to change state, one
 behaviour per state.
 
     IDLE --(a front sensor sees the object)--> TURN <--------------------+
@@ -20,18 +20,19 @@ go to Q, turn along the path. Head-on, these are exactly: turn ALPHA, forward X,
 the centre (2Y when Y_FACTOR = 1), turn ALPHA, forward X, turn back.
 
 Not head-on: the same shape, with the sidestep measured from where the object really is (plan()).
-No room on either side (the FSM's map check): the robot only turns until the object is on its side, and gives
-up (finished): the FSM plans another way.
+No room on either side (map check in the virtual world built by set_map()): the robot only turns until the
+object is on its side, and gives up (finished): the FSM plans a new path.
 
 self.xxx is the memory of the navigator between two steps (like the global variables of the course's code).
 Units: mm, rad, s; theta counter-clockwise from +x; wheel speeds in Thymio units.
 """
 import math
+import numpy as np
 from dataclasses import dataclass
 from typing import Optional
 
 from . import config
-from .sensors import SENSOR_POSES, prox_to_distance, reading
+from .sensors import SENSOR_POSES, prox_to_distance, reading, build_virtual_world
 
 IDLE, TURN, FORWARD, ALIGN, KIDNAPPED = "idle", "turn", "forward", "align", "kidnapped"
 LEFT, RIGHT = "left", "right"   # side of the robot where the object is passed
@@ -53,9 +54,10 @@ def bearing_to(pose, point):
 class LocalCommand:
     """What step() returns. The FSM reads:
     active:   True -> drive with (left, right); False -> the FSM's motion control drives.
-    finished: True only on the step where the robot is back on its path (or gives up): resume or replan.
+    finished: True only on the step where the robot is back on its path (or gives up): the FSM replans.
+    Not read by the FSM (for the simulator and the logs):
     target_blocked: with finished, the waypoint is against the object (cannot be reached).
-    center:   with finished, the estimated centre of the object (the FSM can put it on its map).
+    center:   with finished, the estimated centre of the object.
     kidnapping_detected: True while the robot is off the floor (and 1 s after): stop.
     kidnapping_finished: True once, when it has been back on the floor for 1 s: replan.
     """
@@ -74,10 +76,43 @@ class LocalCommand:
 
 class LocalNavigator:
     def __init__(self):
-        # Set by the FSM: path_is_free(points) -> bool, True when the robot driving through these points stays
-        # clear of the map obstacles and of the arena edges. None: not checked.
+        # Set by set_map() (the virtual world of the map): path_is_free(points) -> bool, True when the robot
+        # driving through these points stays clear of the map obstacles and of the arena edges. None: not checked.
         self.path_is_free = None
         self.reset()
+    
+    def set_map(self, world_map):
+        self.map_world = build_virtual_world(world_map)
+        self.path_is_free = self.map_world.path_is_free
+        self.last_virtual_prox = None
+
+
+    def navigate(self, proximity, pose, target, goal, dt, ground=None):
+        if ground is not None and np.all(
+            np.asarray(ground, dtype=float) < config.GROUND_THRESHOLD
+        ):
+            proximity = [0] * len(proximity)
+
+        self.last_virtual_prox = None
+        prox = proximity
+
+        if self.active or self.obstacle_in_way(proximity):
+            self.last_virtual_prox = self.map_world.prox(pose[:3])
+            prox = list(np.maximum(
+                np.asarray(proximity, dtype=float),
+                self.last_virtual_prox
+            ))
+
+        return self.step(
+            prox,
+            pose,
+            target,
+            dt,
+            can_skip=math.dist(target, goal) >= 1e-6
+                    and abs(self.turned) > math.pi,
+            ground=ground,
+            real_prox=proximity
+        )
 
     def reset(self):
         """Forget everything (after a kidnapping, a new goal, ...)."""
@@ -91,7 +126,7 @@ class LocalNavigator:
         self.next = 0                 # which of them the robot is going to
         self.heading = 0.0            # direction of the path, for the last turn
         self.no_room = False          # no side is clear: only turn, then give up
-        self.turned = 0.0             # heading change since the object was seen (rad, read by the FSM)
+        self.turned = 0.0             # heading change since the object was seen (rad; can_skip in navigate())
         self.last_heading = None
         self.time = 0.0
         self.own_pose = (0.0, 0.0, 0.0)   # dead reckoning, used only when step() gets no pose
@@ -110,9 +145,9 @@ class LocalNavigator:
 
     # ---------------------------------------------------------------------------------------- main step
     def step(self, prox, pose=None, target=None, dt=None, can_skip=True, ground=None, real_prox=None):
-        """One control step (call it at every iteration, ~10 Hz).
+        """One control step (call it at every iteration of the control loop).
 
-        prox:   prox.horizontal (7 values, possibly with the FSM's virtual readings of the map obstacles).
+        prox:   prox.horizontal (7 values, possibly with the virtual readings of the map added by navigate()).
         real_prox: the real readings alone, when prox has virtual ones: the object is detected and located
                 with them; the virtual ones only count in the choice of the side.
         pose:   (x, y, theta) of the filter, or None (robot tested alone: dead reckoning of the commands).
@@ -190,7 +225,7 @@ class LocalNavigator:
             self.heading = math.atan2(target[1] - y, target[0] - x)
         beside = self.in_line_frame(self.center)[1]      # the object is `beside` mm to the left of the line
 
-        # Side: the one where the sensors read less (the FSM's virtual readings of the black obstacles count
+        # Side: the one where the sensors read less (the virtual readings of the black obstacles count
         # too); the same: away from the object; head-on: the right.
         left, right = prox[0] + prox[1], prox[3] + prox[4]
         if abs(left - right) > 300:
@@ -265,7 +300,9 @@ class LocalNavigator:
 
     # ---------------------------------------------------------------------------------------- commands
     def turn(self, error, reason=""):
-        speed = config.TURN_SPEED if error > 0 else -config.TURN_SPEED    # error > 0: turn left
+        # slower near the target angle (config.K_TURN): no overshoot with main.py's loop at ~4 Hz
+        speed = min(config.TURN_SPEED, max(config.TURN_MIN_SPEED, config.K_TURN * abs(error)))
+        speed = speed if error > 0 else -speed                            # error > 0: turn left
         return self.drive(-speed, speed, reason)
 
     def drive(self, left, right, reason=""):

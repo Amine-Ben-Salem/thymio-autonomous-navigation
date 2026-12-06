@@ -6,8 +6,7 @@ Run from the repository root, in the project environment, with nothing else usin
     python notebooks/webcam_check.py --list                         # camera indices
     python notebooks/webcam_check.py --camera 1                     # 1. resolution and real FPS of each mode
     python notebooks/webcam_check.py --camera 1 --latency           # 2. delay: point the webcam at this screen
-    python notebooks/webcam_check.py --camera 1 --noise --ipad 193 123    # 3. pose noise, iPad test arena
-    python notebooks/webcam_check.py --camera 1 --noise                   #    or on the arena of config.py
+    python notebooks/webcam_check.py --camera 1 --noise                   # 3. pose noise on the arena
     python notebooks/webcam_check.py --camera 1 --accuracy                # 4. accuracy against a tape measure
     python notebooks/webcam_check.py --camera 1 --fov 1050                # 5. field of view (camera height in mm)
 
@@ -21,9 +20,7 @@ corners of the corner markers, 0 -> 1 and 0 -> 3, measured with a tape).
    webcam itself (exposure, compression, USB) is not included. To measure it, the screen switches from
    black to white at a known time and we time when the webcam sees it. The result includes the delay of
    the screen (~10-30 ms), so the webcam's own delay is a bit smaller.
-3. Either open notebooks/ipad_test_arena.html on a phone, tablet or second screen and pass the W H
-   printed on the page (--ipad), or use the printed arena with the robot marker (on the robot or flat)
-   inside. Nothing moves, so the spread of the poses is the noise of the vision (a first idea of R).
+3. Use the printed arena with the robot marker (on the robot or flat) inside. Nothing moves, so the spread of the poses is the noise of the vision (a first idea of R).
 4. The noise of a still image is tiny; the real error of the vision is larger (lens distortion, arena
    measurements, printing). Put the goal marker (id 5, flat) at several places, measure with a tape the
    distances from its centre to the arena corners 0, 1 and 3 (OUTER corners of the corner markers), and
@@ -227,13 +224,11 @@ def check_latency(index, backend, mjpg, n_flashes=12):
 
 
 # ----------------------------------------------------------------------------- 3. pose noise
-def check_noise(index, width_mm, height_mm, ipad=False, n_poses=200, timeout=60.0):
+def check_noise(index, width_mm, height_mm, n_poses=200, timeout=60.0):
     from src.vision import Vision, config
     from src.vision.camera import Camera
 
-    if ipad:
-        config.use_ipad_test(width_mm, height_mm)
-    elif width_mm is not None:
+    if width_mm is not None:
         config.use_arena(width_mm, height_mm)
     vision = Vision(Camera(index))
     print(f"Arena {config.ARENA_W_MM:.0f} x {config.ARENA_H_MM:.0f} mm. Waiting for the 4 corner markers...")
@@ -363,19 +358,14 @@ def main():
     ap.add_argument("--backend", choices=[b[0].split()[0] for b in BACKENDS], default=BACKENDS[0][0].split()[0],
                     help="back-end for --latency (default: as camera.py)")
     ap.add_argument("--mjpg", action="store_true", help="ask for MJPG in --latency")
-    ap.add_argument("--noise", action="store_true", help="pose noise (arena of config.py, --arena or --ipad)")
+    ap.add_argument("--noise", action="store_true", help="pose noise (arena of config.py or --arena)")
     ap.add_argument("--accuracy", action="store_true", help="vision vs tape measure (arena of config.py or --arena)")
     ap.add_argument("--fov", type=float, metavar="HEIGHT_MM",
                     help="field of view, from the real height of the camera lens above the paper, in mm")
-    arena = ap.add_mutually_exclusive_group()
-    arena.add_argument("--ipad", nargs=2, type=float, metavar=("W", "H"),
-                       help="iPad test arena on a screen, W H as printed on the page")
-    arena.add_argument("--arena", nargs=2, type=float, metavar=("W", "H"),
-                       help="arena size if not the one of config.py: measured distances between the OUTER "
-                            "corners of the corner markers, 0 -> 1 and 0 -> 3, in mm")
+    ap.add_argument("--arena", nargs=2, type=float, metavar=("W", "H"),
+                    help="arena size if not the one of config.py: measured distances between the OUTER "
+                         "corners of the corner markers, 0 -> 1 and 0 -> 3, in mm")
     args = ap.parse_args()
-    if args.ipad and (args.accuracy or args.fov):
-        ap.error("--ipad only works with --noise")
     arena = args.arena or (None, None)
 
     if args.list:
@@ -391,7 +381,7 @@ def main():
     elif args.fov:
         check_fov(args.camera, args.fov, *arena)
     elif args.noise:
-        check_noise(args.camera, *(args.ipad or arena), ipad=bool(args.ipad))
+        check_noise(args.camera, *arena)
     else:
         check_modes(args.camera)
 

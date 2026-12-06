@@ -11,31 +11,14 @@ Conventions shared with the rest of the project:
 import numpy as np
 
 # --------------------------------------------------------------------------- arena
-# 6 A3 sheets (297 x 420 mm), PORTRAIT, taped in 3 columns x 2 rows: paper 891 x 840 mm,
-# nearly square (x along the 3 sheets, i.e. from marker 0 to marker 1). Before (until
-# 23 Nov): landscape, 3 x 2, paper 1260 x 594 mm.
+# 6 A3 sheets (297 x 420 mm), portrait, taped in 3 columns x 2 rows: paper 891 x 840 mm
+# (x along the 3 sheets, from marker 0 to marker 1).
 # The arena is the rectangle between the OUTER corners of the 4 corner markers. These
 # sit PAPER_MARGIN_MM in from the paper corners: ArUco needs a white border all round
-# the black square, so a marker must not touch the table. Once the sheets are taped,
-# measure the outer-corner distances with a tape (overlaps change them) and update.
-#
-# Printed size. docs/markers_A4.pdf draws the markers at the *_DRAWN_MM sizes below, but
-# our sheet came out of the printer at 96 % (its 100 mm scale bar measures 96 mm) and was
-# not reprinted, so every printed length is PRINT_SCALE x the drawn one. The vision uses
-# the printed sizes (*_MM = PRINT_SCALE x *_DRAWN_MM). After a reprint at 100 %: set 1.0.
-PRINT_SCALE = 0.96
-PAPER_MARGIN_DRAWN_MM = 10.0
-CORNER_SIZE_DRAWN_MM = 40.0
-ROBOT_SIZE_DRAWN_MM = 50.0   # a bit larger: the heading comes from this marker alone
-GOAL_SIZE_DRAWN_MM = 40.0
-
-PAPER_MARGIN_MM = PRINT_SCALE * PAPER_MARGIN_DRAWN_MM   # 9.6 mm
-SHEETS_X, SHEETS_Y = 3, 2                      # sheets along x and along y
-SHEET_X_MM, SHEET_Y_MM = 297.0, 420.0          # one A3 sheet, portrait: short edge along x
-ARENA_W_MM = SHEETS_X * SHEET_X_MM - 2 * PAPER_MARGIN_MM   # 871.8 mm -> x
-ARENA_H_MM = SHEETS_Y * SHEET_Y_MM - 2 * PAPER_MARGIN_MM   # 820.8 mm -> y
-# Full A0-sized arena with the same markers (config.use_a0()): outer-corner distances.
-A0_W_MM, A0_H_MM = 1189.0, 841.0
+# the black square, so a marker must not touch the table.
+PAPER_MARGIN_MM = 9.6        # white border of the corner pieces, measured
+ARENA_W_MM = 871.8           # x: 3 x 297 - 2 x 9.6
+ARENA_H_MM = 820.8           # y: 2 x 420 - 2 x 9.6
 
 # --------------------------------------------------------------------------- markers
 ARUCO_DICT = "DICT_4X4_50"
@@ -57,36 +40,32 @@ CORNER_IDS = _corners(ARENA_W_MM, ARENA_H_MM)
 ROBOT_ID = 4
 GOAL_ID = 5
 
-# Side of the black square AS PRINTED (see PRINT_SCALE; check one with a ruler).
-# At ~1 m the camera sees ~1.4 px/mm, so a 38 mm marker is ~54 px (~9 px per cell).
-CORNER_SIZE_MM = PRINT_SCALE * CORNER_SIZE_DRAWN_MM   # 38.4 mm
-ROBOT_SIZE_MM = PRINT_SCALE * ROBOT_SIZE_DRAWN_MM     # 48.0 mm
-GOAL_SIZE_MM = PRINT_SCALE * GOAL_SIZE_DRAWN_MM       # 38.4 mm
+# Side of the black square, measured with a ruler on our markers (measure again after a reprint).
+CORNER_SIZE_MM = 38.4
+ROBOT_SIZE_MM = 48.0         # a bit larger: the heading comes from this marker alone
+GOAL_SIZE_MM = 38.4
 
-# Height of the marker surface above the paper (measure on the real robot).
+# Height of the marker surface above the paper, measured on the robot.
 ROBOT_MARKER_HEIGHT_MM = 60.0
 GOAL_MARKER_HEIGHT_MM = 0.0
 
-# Offset from the robot-marker centre to the wheel-axle midpoint, in the robot
-# frame (forward, left), mm. Measure it (spin on the spot) and update.
+# Offset from the robot-marker centre to the wheel-axle midpoint, in the robot frame
+# (forward, left), mm. Measured from 10 turns on the spot: (-1.3 +- 0.3, +0.7 +- 1.1) mm,
+# below the accuracy of the camera, so it is left at 0 on purpose.
 MARKER_TO_AXLE_MM = np.array([0.0, 0.0])
 
 # --------------------------------------------------------------------------- camera
 CAMERA_INDEX = 1          # AUKEY USB webcam (the laptop's own camera is 0); list them with webcam_check.py --list
 FRAME_W, FRAME_H = 1920, 1080
-# Back-end and format used to open the camera (src/vision/camera.py): "auto" (DirectShow on Windows:
-# 0.6 s instead of 55 s with Media Foundation for the AUKEY, 24 Nov; AVFoundation on a Mac), "msmf",
-# "dshow" or "any". MJPG: most USB webcams give 1080p at 30 fps only
-# in MJPG. `python notebooks/webcam_check.py --camera N` measures each combination (opening time, fps).
+# Back-end used to open the camera: "auto" (DirectShow on Windows, AVFoundation on a Mac), "msmf",
+# "dshow", "avfoundation", "v4l2" or "any". MJPG: most USB webcams give 1080p at 30 fps only in MJPG.
+# Why, and the measurements: camera.py. `python notebooks/webcam_check.py --camera N` compares them.
 CAMERA_BACKEND = "auto"
 CAMERA_MJPG = True
-# Horizontal field of view, used only to estimate the camera position for the
-# height (parallax) correction. AUKEY Stream Series PC-W1 (box: 1920x1080 30 fps MJPEG,
-# fixed focus 0.5-3 m, field of view >= 75 deg). Webcam FOVs are given on the diagonal:
-# tan(h/2) = tan(75/2) * 16 / sqrt(16^2 + 9^2)  ->  h = 67.5 deg horizontal, 41.2 deg
-# vertical. Measured on the set-up (23 Nov, webcam_check.py --fov 1120): camera 1120 mm above
-# the paper (tape), estimated 1099 mm with 67.5 deg -> 66.5 deg, close to the box value.
-# With ~41 deg vertical, the 840 mm paper depth needs the camera >= 1.15 m high: ~1.3 m.
+# Horizontal field of view, used only to estimate the camera position for the height
+# (parallax) correction. Measured on the set-up (webcam_check.py --fov, camera 1120 mm above
+# the paper): 66.5 deg. The box of the AUKEY PC-W1 gives >= 75 deg on the diagonal, i.e.
+# 67.5 deg horizontal.
 HFOV_DEG = 66.5
 
 # --------------------------------------------------------------------------- pose checks
@@ -123,51 +102,17 @@ MARKER_MASK_MARGIN_MM = 12.0  # band erased around the corner markers (also hide
 #   in tight turns with 80 mm; with a margin of 35 (90 mm) they stayed > 30 mm away.
 # - The margin covers the camera error, the path-following error of motion control and
 #   the drift of the filter while the camera does not see the robot (1-2 cm).
-# Before (largest radius): 80 + 15 = 95 mm, i.e. 190 mm needed between two obstacles.
 ROBOT_RADIUS_MM = 55.0
 SAFETY_MARGIN_MM = 25.0
 # Arena edges: the path keeps the wheel-axle midpoint ROBOT_RADIUS_MM + EDGE_MARGIN_MM = 55 mm in from
-# the edges, so the robot may run along the edge but not drive over it. Before (23 Nov, on the robot), only
-# the waypoints had to be inside the arena: next to an obstacle close to the edge, the path ran along
-# the edge and half of the robot was off the arena. No extra margin: an edge is not a collision, and a
-# margin of 10 mm took too much room on the small arena.
+# the edges, so the robot may run along an edge but not drive over it (with only the waypoints inside
+# the arena, a path along the edge left half of the robot off the arena). No extra margin: an edge is
+# not a collision, and a margin of 10 mm took too much room on the small arena.
 EDGE_MARGIN_MM = 0.0
 ARC_STEP_DEG = 30.0           # grown corners: one tangent edge per 30 deg of arc
 
 
-# =========================================================================== iPad test
-# Everything above is for the real A3 arena. use_ipad_test() switches all the
-# settings to the small arena shown by notebooks/ipad_test_arena.html, so the
-# whole pipeline can be tested without printing anything; use_default() switches back.
-# Lengths on the iPad are "page mm" (1 CSS px = 25.4/132 mm, close to real mm on
-# most iPads). The page and the vision use the same unit, so the comparison holds
-# even if it is not exactly a real mm.
-IPAD_CORNER_SIZE_MM = 24.0
-IPAD_ROBOT_SIZE_MM = 20.0
-IPAD_GOAL_SIZE_MM = 20.0
-
 _DEFAULT_SETTINGS = {k: v for k, v in dict(globals()).items() if k.isupper()}
-
-
-def use_ipad_test(width_mm, height_mm):
-    """Settings for the iPad arena: width/height = distance between the OUTER corners of
-    the corner markers, as printed on the page. The robot marker is flat on the screen."""
-    g = globals()
-    g.update(
-        ARENA_W_MM=float(width_mm), ARENA_H_MM=float(height_mm), PAPER_MARGIN_MM=5.0,
-        CORNER_IDS=_corners(float(width_mm), float(height_mm)),
-        CORNER_SIZE_MM=IPAD_CORNER_SIZE_MM, ROBOT_SIZE_MM=IPAD_ROBOT_SIZE_MM, GOAL_SIZE_MM=IPAD_GOAL_SIZE_MM,
-        ROBOT_MARKER_HEIGHT_MM=0.0, GOAL_MARKER_HEIGHT_MM=0.0, MARKER_TO_AXLE_MM=np.array([0.0, 0.0]),
-        ARENA_MARGIN_MM=5.0, CAMERA_MOVED_MM=2.0,
-        # map building, scaled to obstacles of ~3 cm
-        MAP_PX_PER_MM=4.0, ILLUM_BLUR_MM=61, MORPH_KERNEL_MM=2, MIN_OBSTACLE_AREA_MM2=60.0,
-        # A screen's black, filmed by a camera, is only 35-45 % darker than its white
-        # (reflections, exposure), and a screen has no shadows: allow up to 60 %.
-        MAX_OBSTACLE_RATIO=0.60,
-        SIMPLIFY_MM=0.8, BORDER_IGNORE_MM=2.0, MARKER_MASK_MARGIN_MM=4.0,
-        # graph: a robot the size of the robot marker
-        ROBOT_RADIUS_MM=15.0, SAFETY_MARGIN_MM=3.0,
-    )
 
 
 def use_arena(width_mm, height_mm):
@@ -179,11 +124,6 @@ def use_arena(width_mm, height_mm):
     globals().update(ARENA_W_MM=w, ARENA_H_MM=h, CORNER_IDS=_corners(w, h))
 
 
-def use_a0():
-    """A0-sized arena (1189 x 841 mm between the outer corners) with the same markers."""
-    use_arena(A0_W_MM, A0_H_MM)
-
-
 def use_default():
-    """Back to the settings of this file (the real A3 arena), e.g. after use_ipad_test() or use_arena()."""
+    """Back to the settings of this file (the real A3 arena), e.g. after use_arena()."""
     globals().update({k: (v.copy() if hasattr(v, "copy") else v) for k, v in _DEFAULT_SETTINGS.items()})

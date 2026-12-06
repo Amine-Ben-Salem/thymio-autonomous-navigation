@@ -142,7 +142,7 @@ def fmt_min_std(m):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("logs", nargs="*", help="tracker logs (default: all of data/tracker_logs)")
+    ap.add_argument("logs", nargs="*", help="tracker logs or patterns (default: all of data/tracker_logs)")
     ap.add_argument("--robot", default="baptiste")
     ap.add_argument("--hide-every", type=float, default=15.0, help="s between extra hidden windows (0: none)")
     ap.add_argument("--hide-for", type=float, default=6.0, help="s, length of the extra hidden windows")
@@ -161,7 +161,9 @@ def main():
     ap.add_argument("--plot", help="one setting only: save the error plot to this file")
     args = ap.parse_args()
 
-    paths = args.logs or sorted(glob.glob(os.path.join(LOG_DIR, "*.csv")))
+    # patterns are expanded here too: PowerShell and cmd pass "fsm_*.csv" as it is
+    paths = (sorted(p for a in args.logs for p in (glob.glob(a) or [a])) if args.logs
+             else sorted(glob.glob(os.path.join(LOG_DIR, "*.csv"))))
     logs = [d for d in map(load_log, paths) if len(d.get("t", [])) > 100]
     frozen = [frozen_speeds_s(d) for d in logs]
     for d, s in zip(logs, frozen):

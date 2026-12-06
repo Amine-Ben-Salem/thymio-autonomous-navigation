@@ -47,16 +47,16 @@ def test_only_the_corners_change(small_arena):
 
 
 def test_forgetting_the_size_gives_wrong_poses(small_arena):
-    """With the A0 corner positions, the same image gives poses scaled by 1189 / 700."""
+    """With the corner positions of an A0-sized arena, the same image gives poses scaled by 1189 / 700."""
     img = synthetic.render(robot=(350, 250, 0.0), camera_centre=CAMERA)
-    config.use_a0()
+    config.use_arena(1189.0, 841.0)
     p, reason = pose_from(img)
     assert p is None or np.hypot(p[0] - 350, p[1] - 250) > 100
 
 
-def test_a0_and_back_to_default():
+def test_another_arena_and_back_to_default():
     default = (config.ARENA_W_MM, config.ARENA_H_MM)
-    config.use_a0()
+    config.use_arena(1189.0, 841.0)
     assert config.ARENA_W_MM == 1189.0 and config.CORNER_IDS[2] == (1189.0, 841.0)
     config.use_arena(W, H)
     config.use_default()

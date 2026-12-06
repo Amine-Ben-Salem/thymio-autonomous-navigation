@@ -58,16 +58,16 @@ MAX_CAMERA_AGE = 1.0     # s; an older (or future) t_camera is a clock problem: 
 MIN_STD = (3.0, 3.0, np.radians(1.5))
 HISTORY_S = 2.0          # s of odometry kept to compensate the camera delay
 
-# Accuracy of the camera position on the final arena (2026-12-01, notebooks/vision_measurements.ipynb of
-# branch vision-tests): the goal marker put at 2 points, its centre measured with a tape from the corner
-# markers. Error of the camera (vision - tape): 4.6 mm at (22, 136) mm, near the camera; 27.2 mm at
-# (850, 700) mm, at the far end. The error is the same from one image to the next (not noise) and grows with
-# the distance to the camera, i.e. with y. The standard deviation of x and of y is interpolated linearly in
-# y between these two points and kept constant outside them (no extrapolation beyond the measurements).
-# The size of the error is used for each axis: conservative (the filter trusts the camera a bit less than
-# it could). Assumption: the error depends on y only (the far point is also near the right edge; a point
-# near the camera on the right was not measured). Heading: not measured, 3 deg as before.
-CAMERA_STD_POINTS = ((136.0, 4.6), (700.0, 27.2))      # (y [mm], std of x and y [mm])
+# Accuracy of the camera position on the final arena (2026-12-01, notebooks/vision_measurements.ipynb,
+# report 2.8): the goal marker put at 2 points, its centre measured with a tape from the corner markers.
+# Error of the camera (vision - tape): 4.6 mm at (22, 136) mm, near the camera; 6.6 mm at (850, 700) mm, at
+# the far end. (27.2 mm was first recorded at the far point: one of the 30 images averaged there still had
+# the goal at the first point; without it the error is 6.6 mm, report 2.8.) The error is the same from one
+# image to the next (not noise). The standard deviation of x and of y is interpolated linearly in y between
+# these two points and kept constant outside them (no extrapolation beyond the measurements). The size of
+# the error is used for each axis: conservative (the filter trusts the camera a bit less than it could).
+# Heading: not measured, 3 deg as before.
+CAMERA_STD_POINTS = ((136.0, 4.6), (700.0, 6.6))       # (y [mm], std of x and y [mm])
 CAMERA_STD_THETA = np.radians(3.0)                     # rad
 
 
@@ -116,7 +116,7 @@ class PoseTracker:
 
         log_path: CSV file where every call to update() is written (None: no log).
         extra_fields: names of extra numeric columns, given to update() as `extra` (e.g. the proximity and
-        ground sensors in main.py, to replay the FSM with notebooks/replay_fsm.py).
+        ground sensors in main.py, so that the FSM can be replayed offline).
 
         min_std: floor of the standard deviations (x [mm], y [mm], theta [rad]) after a camera update.
         At 15 images per second the filter averages the camera and its uncertainty drops far below the
@@ -135,9 +135,12 @@ class PoseTracker:
         self.ekf: Optional[PoseEKF] = None
         self.t_prev: Optional[float] = None
         self.rejected_in_a_row = 0
-        # Odometry alone (no camera), only used for the motion between two times: (t, pose)
+        # Odometry alone (no camera), only used for the motion between two times: (t, pose). Never moved to
+        # the camera, else the motion over a restart would be wrong
         self._odo = None
         self._history = deque()
+        # Odometry alone shown to the user (odometry_pose): the same wheels, restarted with the filter
+        self._alone = None
         # What happened at the last call, for display and logs:
         # "waiting" (no camera pose yet), "init", "camera" (pose used), "no camera" (None),
         # "rejected" (camera pose ignored), "reset" (restarted on the camera)
@@ -185,9 +188,10 @@ class PoseTracker:
     @property
     def odometry_pose(self):
         """Pose given by the odometry alone: the wheels integrated from the first camera pose, never corrected
-        by the camera (not even by a reset). None before the first camera pose. Its gap with `pose` shows how
-        the odometry drifts."""
-        return None if self._odo is None else self._odo.copy()
+        by the camera, except when the filter restarts on the camera ("reset": the robot was moved by hand,
+        kidnapping), where it starts again from the camera pose as at the start of a trial. None before the
+        first camera pose. Its gap with `pose` shows how the odometry drifts."""
+        return None if self._alone is None else self._alone.copy()
 
     def update(self, left_raw: float, right_raw: float, camera_pose: Optional[Sequence[float]],
                t: Optional[float] = None, t_camera: Optional[float] = None, targets: Optional[Sequence] = None,
@@ -222,7 +226,7 @@ class PoseTracker:
             std = self.last_camera_std = self.camera_std_of(camera_pose)
             kwargs = {"initial_std": std, **self.ekf_kwargs}
             self.ekf = PoseEKF(self.calib, camera_pose, camera_std=std, **kwargs)
-            self._odo = self.ekf.pose
+            self._odo = self._alone = self.ekf.pose
             self._remember(t)
             self.last_event = "init"
             return self.ekf.pose
@@ -232,6 +236,7 @@ class PoseTracker:
             self.n_long_dt += 1
         self.ekf.predict(left_raw, right_raw, dt)
         self._odo = odometry_step(self._odo, left_raw, right_raw, dt, self.calib)
+        self._alone = odometry_step(self._alone, left_raw, right_raw, dt, self.calib)
         self._remember(t)
 
         if camera_pose is None:
@@ -250,6 +255,7 @@ class PoseTracker:
             self.last_event = "rejected"
             if self.rejected_in_a_row >= self.reset_after:
                 self.ekf.reset(z, std)
+                self._alone = self.ekf.pose          # the odometry alone starts again here too
                 self.rejected_in_a_row = 0
                 self.last_event = "reset"
         self._apply_floor()

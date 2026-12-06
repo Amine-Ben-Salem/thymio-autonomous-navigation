@@ -1,0 +1,65 @@
+flowchart TB
+    START([step]) --> A{Terminal state?}
+
+    A -->|Yes| STOP[Stop motors - Keep state]
+    A -->|No| B{Goal known?}
+
+    B -->|No| ERROR[ERROR - Stop motors]
+    B -->|Yes| C{Pose available?}
+
+    C -->|No| WAIT[Wait for filtered pose]
+    C -->|Yes| D[Store previous pose]
+
+    D --> E[Get current target]
+    E --> F{Target available?}
+
+    F -->|No| FALLBACK[Use goal as target]
+    F -->|Yes| NAV[LocalNavigator.navigate]
+    FALLBACK --> NAV
+
+    NAV --> G{Kidnapping detected?}
+
+    G -->|Yes| KID[KIDNAPPING - Stop motors]
+    G -->|No| H{State is KIDNAPPING?}
+
+    H -->|Yes| I{Kidnapping finished?}
+    I -->|No| KID
+    I -->|Yes| RESET[Reset local navigation]
+
+    H -->|No| J{Goal within 30 mm?}
+
+    J -->|Yes| RESET_GOAL[Reset local navigation]
+    RESET_GOAL --> GOAL[GOAL - Stop motors]
+
+    J -->|No| K{Localization reset and significant pose jump?}
+
+    K -->|Yes| RESET
+    K -->|No| L{State is INIT?}
+
+    L -->|Yes| PLAN[GlobalNavigator.plan]
+    L -->|No| M{Local avoidance finished?}
+
+    M -->|Yes| PLAN
+    M -->|No| N{Local avoidance active?}
+
+    RESET --> PLAN
+
+    PLAN --> O{Path found?}
+    O -->|No| ERROR
+    O -->|Yes| GLOBAL[GLOBAL - Stop for this step]
+
+    N -->|Yes| LOCAL[LOCAL - Local wheel commands]
+    N -->|No| CONTROL[MotionController.compute]
+    CONTROL --> TRACK[GLOBAL - Global wheel commands]
+
+    classDef global fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef local fill:#fef3c7,stroke:#d97706,color:#92400e
+    classDef kidnapping fill:#f3e8ff,stroke:#9333ea,color:#581c87
+    classDef goal fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef error fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+
+    class GLOBAL,TRACK global
+    class LOCAL local
+    class KID kidnapping
+    class GOAL goal
+    class ERROR error

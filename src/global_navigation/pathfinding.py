@@ -1,6 +1,5 @@
-import math
-import matplotlib.pyplot as plt
-import matplotlib.image as mpimg
+"""Shortest-path algorithms for the visibility graph."""
+
 from heapq import heappush, heappop
 import numpy as np
 
@@ -90,52 +89,3 @@ def global_path_find(segments, S, G, algo="Dijkstra"):
         return path, explored, operation_count
 
     return None, explored, operation_count
-
-
-def display_global_path(segments, S, G, path, explored, operation_count, image_path, algo="Dijkstra", current_pos=None, target_pos=None):
-    if path is None:
-        print("No path found")
-        return
-
-    distance = sum(math.dist(a, b) for a, b in zip(path[:-1], path[1:]))
-
-    print("Shortest path:", path)
-    print("Distance:", distance)
-    print("Explored nodes:", len(explored))
-    print("Operations:", operation_count)
-
-    # Display image
-    image = mpimg.imread(image_path)
-
-    plt.figure(figsize=(12, 8))
-    plt.imshow(image)
-
-    # Draw shortest path
-    x = [point[0] for point in path]
-    y = [point[1] for point in path]
-
-    plt.plot(x, y, color="lime", linewidth=3, label=f"{algo} path")
-
-    # Start and goal
-    plt.scatter(*S, color="green", s=100, zorder=5, label="Start")
-    plt.scatter(*G, color="yellow", s=100, zorder=5, label="Goal")
-
-    # Display current robot position
-    if current_pos is not None:
-        plt.scatter(*current_pos, color="blue", s=130, zorder=6, label="Current position")
-
-    # Display next waypoint
-    if target_pos is not None:
-        plt.scatter(*target_pos, color="red", s=150, zorder=7, label="Next waypoint")
-
-        if current_pos is not None:
-            plt.plot(
-                [current_pos[0], target_pos[0]],
-                [current_pos[1], target_pos[1]],
-                color="orange", linestyle="--", linewidth=2, label="Target direction"
-            )
-
-    plt.title(f"{algo} Global Navigation")
-    plt.legend()
-    plt.axis("off")
-    plt.show()

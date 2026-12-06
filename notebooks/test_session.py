@@ -12,6 +12,7 @@ import warnings
 
 import numpy as np
 import pytest
+import src.robot.connection as connection
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -105,6 +106,7 @@ def session(monkeypatch, tmp_path):
     # main.py measures dt with time.monotonic(); the fake robot moves 0.1 s per step: give main.py its clock
     from types import SimpleNamespace
     monkeypatch.setattr(main, "time", SimpleNamespace(monotonic=lambda: robot.clock))
+    monkeypatch.setattr(connection, "time", main.time)
     monkeypatch.setattr(main, "Vision", lambda: camera)
     monkeypatch.setattr(main, "LiveView", view_factory)
     monkeypatch.setattr(main, "connect", connect)
@@ -134,15 +136,15 @@ def test_whole_session_with_the_buttons(session):
         view.push("start")                               # ignored
         view.push("map")
         await until(lambda: view.phase == "place")
+        seen["map before"] = [p.copy() for p in view.world_map.obstacles]
         view.push("start")
         await until(lambda: view.phase == "running")
         await until(lambda: view.phase == "done")         # trial 1: around the box to the goal
         seen["trial 1"] = view.trial_info
-        seen["kept"] = len(view.detected)
+        seen["map after"] = list(view.world_map.obstacles)
         robot.pose = START                               # put back by hand
         view.push("start")                               # Retry
         await until(lambda: view.phase == "running" and view.trial == 2)
-        seen["known at start"] = len(view.fsm.detected_obstacles)
         await asyncio.sleep(0.05)
         view.push("stop")
         await until(lambda: view.phase == "done")
@@ -157,8 +159,9 @@ def test_whole_session_with_the_buttons(session):
 
     asyncio.run(asyncio.wait_for(both(), 120))
     assert seen["trial 1"].startswith("goal")
-    assert seen["kept"] == 0                     # main.py never adds the obstacles seen to the map (remember_obstacles=False)
-    assert seen["known at start"] == 0           # main.py does not carry it to the next trial (add_known_points off)
+    before, after = seen["map before"], seen["map after"]   # the map never changes: the box seen by the sensors
+    assert len(before) == len(after)                         # is not added to it
+    assert all(np.array_equal(p, q) for p, q in zip(before, after))
     assert seen["trial 2"].startswith("stopped")
     assert seen["motors after stop"] == [0, 0]
     assert disconnected and robot.targets == [0, 0]

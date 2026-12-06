@@ -9,19 +9,19 @@
    paper plane. The outer corner of a detected marker is the one farthest from
    the arena centre, so the corner markers can be laid in any rotation.
 
-2. Height (parallax) correction. The robot marker sits h ~ 5 cm above the
-   paper. Its image point lies on the ray from the camera centre C through the
+2. Height (parallax) correction. The robot marker sits h = 60 mm above the
+   paper (config.ROBOT_MARKER_HEIGHT_MM). Its image point lies on the ray from the camera centre C through the
    marker, and H returns where that ray hits the floor, P0. The marker itself is
    the point of that ray at height h:
           P_h = P0 + (h / C_z) * (C - P0)
    i.e. the floor point pulled towards the camera nadir by a factor h / C_z.
-   Without it, with C_z ~ 1 m and a robot 0.4 m from the nadir, the pose is
-   off by 400 * 50 / 1000 = 20 mm.
+   Without it, with C_z ~ 1.3 m and a robot 0.45 m from the nadir, the pose
+   is off by 450 * 60 / 1300 ~ 21 mm.
 
 3. Camera centre C. From H and an approximate intrinsic matrix K (focal length
    from the field of view), H ~ K [r1 r2 t], so K^-1 H gives r1, r2, t up to a
    scale, and C = -R^T t. An error dC only moves P_h by (h / C_z) dC, e.g.
-   50 / 1000 * 100 mm = 5 mm, so a rough K is enough.
+   60 / 1300 * 100 mm ~ 5 mm, so a rough K is enough.
 """
 
 import cv2
@@ -138,7 +138,7 @@ def marker_pose(frame: ArenaFrame, corners_px, height_mm, size_mm):
     size_err = np.max(np.abs(sides / size_mm - 1.0))
     square_err = abs(diags[0] - diags[1]) / diags.mean()
     ok = size_err <= config.SIZE_TOLERANCE and square_err <= config.SQUARENESS_TOLERANCE
-    info = {"sides_mm": sides, "size_err": size_err, "square_err": square_err}
+    info = {"size_err": size_err, "square_err": square_err}
     return centre[0], centre[1], theta, ok, info
 
 

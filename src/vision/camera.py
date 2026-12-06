@@ -1,4 +1,5 @@
-"""Camera capture in a background thread.
+"""Image sources for Vision: the camera, captured in a background thread, and StaticSource
+(images you choose: photos, synthetic tests). Both give latest() -> (frame, frame_id, t).
 
 Why a thread: cv2.VideoCapture queues frames. If the main loop reads at 10 Hz
 from a 30 fps camera, read() returns frames that are several hundred ms old.
@@ -32,11 +33,10 @@ _BACKENDS = {"any": cv2.CAP_ANY, "msmf": cv2.CAP_MSMF, "dshow": cv2.CAP_DSHOW,
 
 
 def _backend():
-    name = getattr(config, "CAMERA_BACKEND", "auto")
-    if name == "auto":
-        # AVFoundation on a Mac (finds the iPhone via Continuity Camera), DirectShow on Windows (see above).
+    if config.CAMERA_BACKEND == "auto":
+        # AVFoundation on a Mac, DirectShow on Windows (see above).
         return {"Darwin": cv2.CAP_AVFOUNDATION, "Windows": cv2.CAP_DSHOW}.get(platform.system(), cv2.CAP_ANY)
-    return _BACKENDS[name]
+    return _BACKENDS[config.CAMERA_BACKEND]
 
 
 def _open_then_set(index, backend, width, height, mjpg):
@@ -56,7 +56,7 @@ def open_capture(index, width, height, backend=None, mjpg=None):
     property 6": the opening fails, 23 Nov, AUKEY PC-W1) and picks a format for the size itself. If the
     opening with the size fails, the camera is opened plainly and the size set afterwards (the old way)."""
     backend = _backend() if backend is None else backend
-    mjpg = getattr(config, "CAMERA_MJPG", True) if mjpg is None else mjpg
+    mjpg = config.CAMERA_MJPG if mjpg is None else mjpg
     params = []
     if mjpg and backend != cv2.CAP_MSMF:
         params += [cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG")]
@@ -116,7 +116,7 @@ class Camera:
 
 
 def list_cameras(max_index=5):
-    """Indices that open, with their resolution (to find the iPhone)."""
+    """Indices that open, with their resolution (to find the webcam)."""
     found = []
     for i in range(max_index):
         cap = cv2.VideoCapture(i, _backend())
@@ -126,3 +126,18 @@ def list_cameras(max_index=5):
                 found.append((i, f.shape[1], f.shape[0]))
         cap.release()
     return found
+
+
+class StaticSource:
+    """Feeds images you choose (photos, synthetic tests) instead of the camera.
+    Each call to set() counts as a new frame."""
+
+    def __init__(self, frame=None):
+        self.frame, self.frame_id = frame, (0 if frame is not None else -1)
+        self.t = time.monotonic()
+
+    def set(self, frame):
+        self.frame, self.frame_id, self.t = frame, self.frame_id + 1, time.monotonic()
+
+    def latest(self):
+        return self.frame, self.frame_id, self.t

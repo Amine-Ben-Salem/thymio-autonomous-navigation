@@ -1,6 +1,6 @@
 """Static obstacle map, built ONCE from one frame (robot and goal off the arena).
 
-Pipeline (to be shown step by step in a demo notebook for the report):
+Pipeline:
   1. warp the image to a top view of the arena, 1 px = 1 / MAP_PX_PER_MM mm;
   2. grayscale: obstacles are black and the paper is white, so they differ in
      brightness, not in hue. Colour is not needed.
@@ -25,6 +25,7 @@ Obstacles are returned as raw hulls, not grown by the robot size: graph.py
 grows them when it builds the visibility graph for global navigation.
 """
 
+import json
 from dataclasses import dataclass, field
 
 import cv2
@@ -122,5 +123,36 @@ def build_map(frame_bgr, arena: ArenaFrame, detections=None):
             mm = mm[::-1]
         obstacles.append(mm)
 
-    debug = {"topview": top, "normalised": norm, "binary": binary, "otsu_threshold": otsu_t, "threshold": thresh}
+    debug = {"topview": top, "gray": gray, "background": background, "normalised": norm, "binary": binary,
+             "otsu_threshold": otsu_t, "threshold": thresh}
     return Map(config.ARENA_W_MM, config.ARENA_H_MM, obstacles, debug)
+
+
+def save_map(path, world_map, goal):
+    """Write the map and the goal to a JSON file (main.py: one next to each trial log)."""
+    data = {
+        "width_mm": float(world_map.width_mm),
+        "height_mm": float(world_map.height_mm),
+        "obstacles": [
+            np.asarray(p, dtype=float).tolist()
+            for p in world_map.obstacles
+        ],
+        "goal": [float(goal[0]), float(goal[1])]
+    }
+
+    with open(path, "w") as fp:
+        json.dump(data, fp, indent=1)
+
+
+def load_map(path):
+    """Read a file of save_map: returns (Map, goal). The debug images are not saved."""
+    with open(path) as fp:
+        data = json.load(fp)
+
+    world_map = Map(
+        data["width_mm"],
+        data["height_mm"],
+        [np.array(p, dtype=float) for p in data["obstacles"]]
+    )
+
+    return world_map, tuple(data["goal"])

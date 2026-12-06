@@ -1,8 +1,7 @@
-"""Live vision viewer (webcam or iPhone via Continuity Camera).
+"""Live vision viewer (webcam).
 
     python notebooks/vision_live.py --list                     # find the camera index
     python notebooks/vision_live.py --camera 1                 # real A3 arena
-    python notebooks/vision_live.py --camera 1 --ipad 193 123  # iPad test arena (W H from the page)
     python notebooks/vision_live.py --camera 1 --arena 700 500 # smaller rectangle of printed markers
                                                                # (W H = measured distances between outer corners)
 
@@ -60,16 +59,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--camera", type=int, default=config.CAMERA_INDEX)
     ap.add_argument("--list", action="store_true", help="list available cameras and exit")
-    arena = ap.add_mutually_exclusive_group()
-    arena.add_argument("--ipad", nargs=2, type=float, metavar=("W", "H"),
-                       help="use the iPad test arena (notebooks/ipad_test_arena.html), W H in mm as shown on the page")
-    arena.add_argument("--arena", nargs=2, type=float, metavar=("W", "H"),
-                       help="printed markers placed in a smaller rectangle: W H = measured distances between "
-                            "the OUTER corners of markers 0 -> 1 and 0 -> 3, in mm")
+    ap.add_argument("--arena", nargs=2, type=float, metavar=("W", "H"),
+                    help="printed markers placed in a smaller rectangle: W H = measured distances between "
+                         "the OUTER corners of markers 0 -> 1 and 0 -> 3, in mm")
     args = ap.parse_args()
-    if args.ipad:
-        config.use_ipad_test(*args.ipad)
-        print(f"iPad test arena {args.ipad[0]:.0f} x {args.ipad[1]:.0f} mm")
     if args.arena:
         config.use_arena(*args.arena)
         print(f"arena {args.arena[0]:.0f} x {args.arena[1]:.0f} mm (printed markers)")
