@@ -1,6 +1,22 @@
-# Basics of Mobile Robotics — Group 17
+# Thymio autonomous navigation — EPFL MICRO-452 *Basics of Mobile Robotics*
 
-Thymio project for **MICRO-452 Basics of Mobile Robotics** (EPFL, Autumn 2026).
+Team project (4 members, Group 17) for the *Basics of Mobile Robotics* course at EPFL (Autumn 2026). A Thymio robot
+reaches a goal anywhere on an arena seen by an overhead webcam: it goes around the black obstacles of the map, avoids
+physical obstacles placed on its way during the run, and gets back on track when it is moved by hand (kidnapping) or
+when the camera is hidden.
+
+- **Vision:** ArUco markers locate the arena, the robot and the goal; the obstacle map is built from the camera image.
+- **Global navigation:** visibility graph and A* for the shortest path.
+- **Filtering:** extended Kalman filter fusing the camera pose with the wheel odometry, with noise measured on the robot.
+- **Motion control:** proportional heading controller that drives in arcs.
+- **Local navigation:** proximity-sensor avoidance of a known cylinder, with turns on the spot and straight lines, then
+  back onto the path.
+- **Finite-state machine** coordinating everything, with a live window showing the map, the path and the filter.
+
+**My contribution:** the **local navigation** (detection with the proximity sensors calibrated on the robot, centre
+estimation, planning and driving the path around the obstacle, map-aware side choice, kidnapping detection with the
+ground sensors, plus its simulator and tests) and the **communication with the robot** (`tdmclient`, event-driven
+motor driver with a safety watchdog).
 
 ## Project Report
 
